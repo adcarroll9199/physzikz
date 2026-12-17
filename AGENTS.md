@@ -75,6 +75,8 @@ parameter properties, namespaces) aren't allowed.
 | `src/shared/lawscript.ts` | The language players type: parsing, prices, suggestions, naming players |
 | `src/shared/map.ts` | Builds the island from a seed: village, mine ring, floating sky island, islet |
 | `src/shared/swears.ts` | What counts as swearing, for `player.swears` |
+| `src/shared/ascent/matter.ts` | The Ascent: the kinds of matter, their energy and colours |
+| `src/shared/ascent/space.ts` | The Ascent: builds a universe of gas clouds from a seed, and its bounds |
 | `src/server/index.ts` | The Cloudflare Worker: serves pages, one `WorldRoom` Durable Object per world |
 | `src/client/main.ts` | The browser app: join page, the game screen, chat, events, keyboard |
 | `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire, ice and sinking, camera |
@@ -95,6 +97,7 @@ parameter properties, namespaces) aren't allowed.
 | `test/lawscript.test.ts` | The typed language: prices promised to players, mistakes, suggestions |
 | `test/playthrough.test.ts` | Simulated groups of 1 to 4 get from nothing to duplicating rocks |
 | `test/client.test.ts` | Pasted world links, and reconnecting a silent connection |
+| `test/ascent-space.test.ts` | The Ascent: universes from seeds, bounds, matter's worth |
 | `test/seeds.ts` | Checks that islands are playable. Used by the four files below |
 | `test/seeds-1.test.ts` | Islands from seeds 1 to 50 (split up so they run in parallel) |
 | `test/seeds-2.test.ts` | The next batch of seeds |
@@ -137,6 +140,16 @@ asked for. Everything is defined in `src/shared/lawscript.ts`.
   optional unless the name is also a word of the language.
 - **Terminal commands** (not laws): `help`, `laws`, `rules`, `undo <law>`,
   `erase <n>`, `pay <n>`, `clear`.
+
+## The Ascent (new game, being built)
+
+A second game in the same Worker, built in slices on the branch
+`ascent-slice-1`: friends start as formless specks in a universe of gas
+clouds, gather matter, and pray to one shared Mind that grows and changes
+their bodies. The design is
+`docs/superpowers/specs/2026-12-17-ascent-design.md` and the build plan is
+`docs/superpowers/plans/2026-12-17-ascent-slice-1.md`. Its code lives in
+`src/shared/ascent/`. The island game is untouched by it.
 
 ## Decisions already made
 
