@@ -115,3 +115,10 @@ h1, h2, b { font-weight: 500; }
   .tools { left: 8px; right: 8px; } .tools button { flex: 1; text-align: center; padding: 11px 6px; } .hint { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .glitch { animation: none !important; } .hint.nudge { animation: none; } }
+
+/* The Ascent */
+.ascent-hud { position: fixed; inset: 0; pointer-events: none; }
+.ascent-hud > * { pointer-events: auto; }
+.ascent-hud .hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); color: var(--dim); font-size: 13px; text-align: center; pointer-events: none; }
+.ascent-hud .status { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(20, 14, 32, 0.85); padding: 8px 14px; border-radius: 4px; }
+.ascent-hud::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: rgba(246, 236, 223, 0.6); }

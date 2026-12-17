@@ -13,6 +13,8 @@ people playing: what's different for them, and anything a developer must know.
   curious, then willful. Universes save, prayers on their way included.
   The server runs universes at /wsu/, sharing its room code with the island.
   The front page has "Make a new universe"; universe links look like /u/….
+  In a universe you fly in first person among glowing clouds, see the Mind
+  at the centre and see your friends as creatures.
 - Walking into deep water drowns you (back to the village, your mined tally at
   zero), unless water is ice or gravity is off. Hovering over deep water warns
   you. A law that makes water safe while someone is sinking rescues them. PROTOCOL 5.

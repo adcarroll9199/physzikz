@@ -3,7 +3,10 @@
 import { Connection } from '../net.ts';
 import { h } from '../dom.ts';
 import { ASCENT_PROTOCOL } from '../../shared/ascent/universe.ts';
-import type { ADelta, AWelcome } from '../../shared/ascent/universe.ts';
+import type { ADelta, APos, AWelcome, BeingView, Vec } from '../../shared/ascent/universe.ts';
+import { newBody, stats } from '../../shared/ascent/body.ts';
+import { SpaceScene } from './scene.ts';
+import { Flight } from './controls.ts';
 
 const ui = () => document.getElementById('ui')!;
 const store = {
@@ -32,18 +35,64 @@ function joinPage(room: string, error = '', name = '', askCode = false) {
   (askCode ? codeBox : nameBox).focus();
 }
 
+let scene: SpaceScene | null = null;
+
 function play(room: string, who: { name: string; code?: string }) {
-  const status = h('p', { class: 'lead' }, 'Reaching the universe…');
-  ui().replaceChildren(h('main', { class: 'front ascent' }, h('h1', {}, 'The Ascent'), status));
-  new Connection<AWelcome, ADelta>(room, who, {
+  const game = document.getElementById('game')!;
+  const status = h('p', { class: 'status', role: 'status', hidden: true });
+  const hint = h('p', { class: 'hint' }, 'Click to look around. W A S D to move, Space to rise, Shift to sink. Esc lets go of the mouse.');
+  const hud = h('div', { class: 'ascent-hud' }, status, hint);
+  ui().replaceChildren(hud);
+
+  let me = 0, beings: BeingView[] = [];
+  let mine: Vec | null = null, server: Vec | null = null;
+  let net: Connection<AWelcome, ADelta> | null = null;
+  const send = (m: object) => net?.send(m as Record<string, unknown>);
+  let flight: Flight | null = null;
+  const speed = () => stats(beings.find((b) => b.id === me)?.body ?? newBody()).speed;
+
+  const onPositions = (p: APos[]) => {
+    scene!.setPositions(p, me);
+    const own = p.find((q) => q[0] === me);
+    if (!own) return;
+    server = [own[1], own[2], own[3]];
+    // Far off means something happened we didn't predict: jump to where the server says.
+    if (!mine || Math.hypot(mine[0] - server[0], mine[1] - server[1], mine[2] - server[2]) > 3) mine = [...server];
+  };
+
+  net = new Connection<AWelcome, ADelta>(room, who, {
     welcome(m) {
       store.set(`universe:${room}`, { name: who.name, code: m.code });
-      status.textContent = 'Connected to a universe.';
+      me = m.you; beings = m.beings; mine = null;
+      game.hidden = false;
+      scene ??= new SpaceScene(game, m.seed);
+      flight ??= new Flight(scene.canvas, send);
+      scene.setClouds(m.clouds); scene.setMind(m.mind); scene.setBeings(beings, me);
+      scene.senseRange = stats(beings.find((b) => b.id === me)!.body).sense;
+      onPositions(m.p);
+      scene.onFrame = (dt) => {
+        if (!mine || !flight) return;
+        flight.update(performance.now());
+        mine = flight.predict(mine, speed(), dt);
+        if (server) for (let i = 0; i < 3; i++) mine[i] += (server[i] - mine[i]) * 0.02;
+        scene!.camera.position.set(...mine);
+        scene!.camera.rotation.set(flight.pitch, flight.yaw, 0);
+      };
     },
-    update() {},
+    update(d) {
+      if (!scene) return;
+      if (d.c) scene.setClouds(d.c);
+      if (d.mind) scene.setMind(d.mind);
+      if (d.b) {
+        beings = d.b; scene.setBeings(beings, me);
+        const mineView = beings.find((b) => b.id === me);
+        if (mineView) scene.senseRange = stats(mineView.body).sense;
+      }
+      onPositions(d.p);
+    },
     outdated() { location.reload(); },
-    refused(error) { joinPage(room, error, who.name, /code/.test(error)); },
-    status(text) { if (text) status.textContent = text; },
-    ended(text) { status.textContent = text; },
+    refused(error) { game.hidden = true; joinPage(room, error, who.name, /code/.test(error)); },
+    status(text) { status.hidden = !text; status.textContent = text ?? ''; },
+    ended(text) { status.hidden = false; status.textContent = text; },
   }, { path: '/wsu/', protocol: ASCENT_PROTOCOL });
 }

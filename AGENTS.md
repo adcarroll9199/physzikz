@@ -90,6 +90,8 @@ parameter properties, namespaces) aren't allowed.
 | `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated. Takes a path and version, so universes use it too |
 | `src/client/room.ts` | Finds the world code in a pasted link, and the universe code in a /u/ link |
 | `src/client/ascent/app.ts` | The Ascent in the browser: join page and the game screen |
+| `src/client/ascent/scene.ts` | The Ascent's drawing: gas clouds, stars, the Mind, and creatures built from bodies and looks |
+| `src/client/ascent/controls.ts` | The Ascent's first-person flying: mouse look, W A S D, Space and Shift, predicted movement |
 | `src/client/dom.ts` | `h()`, which makes page elements. Text always goes in as text, never HTML |
 | `src/client/style.css` | All styling |
 | `src/client/css.d.ts` | Lets TypeScript import CSS |
