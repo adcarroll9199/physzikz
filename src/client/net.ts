@@ -8,10 +8,14 @@ export interface Handlers {
   ended(text: string): void;
 }
 
+/** The server speaks every 0.3 seconds, so this long without a word means the line is dead. */
+export const SILENCE_MS = 6000;
+
 export class Connection {
   private ws: WebSocket | null = null;
   private tries = 0;
   private joined = false;
+  private heard = 0;
   private room: string;
   private who: { name: string; code?: string };
   private on: Handlers;
@@ -19,14 +23,28 @@ export class Connection {
   constructor(room: string, who: { name: string; code?: string }, on: Handlers) {
     this.room = room; this.who = who; this.on = on;
     this.open();
+    setInterval(() => this.checkAlive(), 1000);
+  }
+
+  /** Phones that sleep and networks that change can kill a connection without telling us. */
+  private checkAlive() {
+    const ws = this.ws;
+    if (!ws || !this.joined || ws.readyState !== 1 || Date.now() - this.heard < SILENCE_MS) return;
+    this.ws = null; // its own close event no longer matters
+    ws.close();
+    this.on.status('Connection lost. Reconnecting…');
+    this.open();
   }
 
   private open() {
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/${this.room}`);
     this.ws = ws;
     let refused = false;
+    this.heard = Date.now();
     ws.onopen = () => ws.send(JSON.stringify({ t: 'join', ...this.who }));
     ws.onmessage = (e) => {
+      if (this.ws !== ws) return;
+      this.heard = Date.now();
       const m = JSON.parse(e.data);
       if (m.t === 's') this.on.update(m);
       else if (m.t === 'welcome') {

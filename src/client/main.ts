@@ -8,6 +8,7 @@ import { Scene } from './scene.ts';
 import type { Pick } from './scene.ts';
 import { Terminal, lineText, oreChip } from './terminal.ts';
 import { h, colorOf, ORE_COLOR } from './dom.ts';
+import { roomFrom } from './room.ts';
 
 const ui = document.getElementById('ui')!;
 const game = document.getElementById('game')!;
@@ -27,11 +28,21 @@ function frontPage() {
     location.href = `/w/${id}`;
   };
   const mine = store.get<{ id: string; name: string; at: number }[]>('worlds', []);
+  const link = h('input', { id: 'link', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Paste the link or world code' });
+  const wrong = h('p', { class: 'error', role: 'alert', hidden: true }, "That isn't a world link. It should end in /w/ and ten letters or numbers.");
+  const join = (e: Event) => {
+    e.preventDefault();
+    const id = roomFrom(link.value);
+    wrong.hidden = !!id;
+    if (id) location.href = `/w/${id}`; else link.focus();
+  };
   ui.replaceChildren(h('main', { class: 'front' },
     title(),
     h('p', { class: 'lead' }, 'A small island for four people. Mine it, then spend the ore on rewriting the code it runs on.'),
     h('pre', { 'aria-hidden': 'true' }, 'world.gravity = ', h('s', {}, '1.0'), ' ', h('mark', {}, '0.3'), '\nwhen rock.mined do ', h('s', {}, 'nothing'), ' ', h('mark', {}, 'explode')),
-    h('button', { class: 'primary', onclick: start }, 'Make a new world'),
+    h('form', { onsubmit: join }, h('label', { for: 'link' }, "Join a friend's world"), link, wrong, h('button', { class: 'primary' }, 'Join')),
+    h('div', { class: 'start' }, h('p', {}, 'Only one of you needs to make a world. Everyone else joins it with the link.'),
+      h('button', { class: 'link', onclick: start }, 'Make a new world')),
     mine.length > 0 && h('div', { class: 'worlds' }, h('h2', {}, 'Your worlds'),
       ...mine.slice(0, 6).map((w) => h('a', { href: `/w/${w.id}` }, `${w.name}'s world`, h('span', {}, new Date(w.at).toLocaleDateString())))),
   ));
@@ -71,6 +82,13 @@ function play(room: string, who: { name: string; code?: string }) {
   const bankEl = h('div', { class: 'bank', 'aria-label': 'Shared ore' });
   const chaosFill = h('i'), chaosText = h('span');
   const chaosEl = h('div', { class: 'chaos' }, h('label', {}, 'Instability ', chaosText), h('div', { class: 'bar' }, chaosFill));
+  const copyLink = async (e: Event) => {
+    const b = e.currentTarget as HTMLElement;
+    try { await navigator.clipboard.writeText(`${location.origin}/w/${room}`); b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy link'; }, 2000); }
+    catch { openMenu(); }
+  };
+  const alone = h('div', { class: 'alone', hidden: true }, "You're the only one in this world. Friends must open your link to join you here. ",
+    h('button', { class: 'link', onclick: copyLink }, 'Copy link'));
   const people = h('div', { class: 'people' }), clock = h('span'), needle = h('i', {}, '↑');
   const compass = h('div', { class: 'clock' }, clock, h('span', { title: 'North' }, needle, ' N'));
   const log = h('div', { class: 'log', role: 'log', 'aria-live': 'polite' });
@@ -101,7 +119,7 @@ function play(room: string, who: { name: string; code?: string }) {
   };
 
   ui.replaceChildren(labels, h('div', { class: 'glitch', 'aria-hidden': 'true' }),
-    h('div', { class: 'top' }, h('div', { class: 'left' }, bankEl, hint), h('div', { class: 'side' }, chaosEl, people, compass)),
+    h('div', { class: 'top' }, h('div', { class: 'left' }, bankEl, alone, hint), h('div', { class: 'side' }, chaosEl, people, compass)),
     h('div', { class: 'chat' }, log, h('form', { onsubmit: (e: Event) => {
       e.preventDefault();
       if (say.value.trim()) net.send({ t: 'say', text: say.value });
@@ -120,7 +138,7 @@ function play(room: string, who: { name: string; code?: string }) {
       catch { getSelection()?.selectAllChildren(menu.querySelector('output')!); }
     } }, 'Copy link');
     menu.replaceChildren(
-      h('h2', {}, 'Bring your friends'), h('p', {}, 'Anyone with this link can join this world.'), h('output', {}, link), copy,
+      h('h2', {}, 'Bring your friends'), h('p', {}, 'Everyone needs to open this exact link to be in the same world.'), h('output', {}, link), copy,
       h('h2', {}, 'Your private code'), h('p', {}, `To play as ${nameOf(me)} on another device, open the link there and enter your name with this code.`),
       h('output', { class: 'big' }, code),
       h('button', { class: 'link', onclick: () => menu.close() }, 'Close'));
@@ -128,10 +146,9 @@ function play(room: string, who: { name: string; code?: string }) {
   }
 
   const write = (...parts: (Node | string)[]) => {
-    const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
     log.append(h('p', {}, ...parts));
     while (log.childElementCount > 60) log.firstElementChild!.remove();
-    if (stick) log.scrollTop = log.scrollHeight;
+    log.scrollTop = log.scrollHeight;
   };
   const person = (id: unknown) => h('b', { style: `color:${color(id as number)}` }, nameOf(id));
 
@@ -150,7 +167,9 @@ function play(room: string, who: { name: string; code?: string }) {
     terminal.update(law!, bank, near());
     drawHint();
   }
+  const isAlone = () => roster.filter((r) => r.online).length < 2;
   function drawPeople() {
+    alone.hidden = !isAlone();
     people.replaceChildren(...roster.filter((r) => r.online).map((r) =>
       h('div', {}, h('i', { style: `background:${color(r.id)}` }), r.name, h('span', {}, `${r.mined} mined`))));
     for (const [id, t] of tags) t.el.querySelector('b')!.textContent = nameOf(id);
@@ -191,7 +210,9 @@ function play(room: string, who: { name: string; code?: string }) {
         }
         break;
       }
-      case 'say': write(person(e.id), ` ${e.text}`); bubble(e.id as number, e.text as string); break;
+      case 'say': write(person(e.id), ` ${e.text}`); bubble(e.id as number, e.text as string);
+        if (isAlone()) write(h('em', {}, 'Nobody else is in this world to hear that. Send them your link.'));
+        break;
       case 'law': {
         const text = lineText(e.slot as string, law!.laws);
         write(person(e.id), e.undo ? ' rolled back to ' : ' rewrote ', h('code', {}, text));
@@ -302,7 +323,7 @@ function play(room: string, who: { name: string; code?: string }) {
   }
 }
 
-const room = location.pathname.match(/^\/w\/([a-z0-9]{10})\/?$/)?.[1];
+const room = roomFrom(location.pathname);
 if (!room) frontPage();
 else {
   const saved = store.get<{ name: string; code: string } | null>(`world:${room}`, null);

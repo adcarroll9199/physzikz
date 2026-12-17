@@ -33,7 +33,10 @@ h1, h2, b { font-weight: 500; }
 .worlds { display: grid; gap: 8px; width: min(100%, 320px); } .worlds h2 { font-size: 14px; color: var(--dim); }
 .worlds a { color: var(--text); display: flex; justify-content: space-between; gap: 12px; } .worlds span { color: var(--dim); }
 
+.start { display: grid; gap: 4px; justify-items: start; max-width: 46ch; color: var(--dim); }
+
 /* In the world */
+.alone { pointer-events: auto; max-width: 350px; background: var(--amber); color: var(--ink); padding: 8px 13px; border-radius: 4px; } .alone .link { color: var(--ink); font-weight: 500; }
 .top { position: fixed; inset: max(12px, env(safe-area-inset-top)) 14px auto; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; }
 .bank { display: flex; flex-wrap: wrap; gap: 4px 16px; background: var(--panel); padding: 8px 13px; border-radius: 4px; }
 .ore { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }

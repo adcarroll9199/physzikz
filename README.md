@@ -25,7 +25,8 @@ playing is disconnected for a moment and rejoins by itself.
 
 ## How it works
 
-- One link is one world. Up to four people can be in it at once.
+- One link is one world. Everyone must open the same link to play together.
+  Up to four people can be in it at once.
 - Anyone with the link can join, so share it only with your group.
 - Each character has a private code (under Invite) for playing on another device.
 - A world pauses and saves when the last person leaves.
