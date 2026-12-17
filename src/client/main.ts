@@ -2,7 +2,7 @@ import './style.css';
 import { ORES } from '../shared/laws.ts';
 import type { Ore, Value } from '../shared/laws.ts';
 import { DAY } from '../shared/world.ts';
-import type { GameEvent, LawView, Roster } from '../shared/world.ts';
+import type { GameEvent, LawView, Position, Roster } from '../shared/world.ts';
 import { Connection } from './net.ts';
 import { Scene } from './scene.ts';
 import type { Pick } from './scene.ts';
@@ -175,16 +175,16 @@ function play(room: string, who: { name: string; code?: string }) {
   function drawPeople() {
     alone.hidden = !isAlone();
     people.replaceChildren(...roster.filter((r) => r.online).map((r) =>
-      h('div', {}, h('i', { style: `background:${color(r.id)}` }), r.name, h('span', {}, `${r.mined} mined`))));
+      h('div', {}, h('i', { style: `background:${color(r.id)}` }), r.name, h('span', {}, `${r.mined} mined${r.deaths ? `, died ${r.deaths}` : ''}`))));
     for (const [id, t] of tags) t.el.querySelector('b')!.textContent = nameOf(id);
     drawHint();
   }
   function drawHint() {
     if (!law) return;
     const v = (k: string) => law!.laws[k];
-    const mined = roster.find((r) => r.id === me)?.mined ?? 0;
+    const self = roster.find((r) => r.id === me), mined = self?.mined ?? 0;
     hint.textContent =
-      mined === 0 ? 'Click the ground to walk. Click a rock or tree to mine it. Drag to look around.'
+      mined === 0 && !self?.deaths ? 'Click the ground to walk. Click a rock or tree to mine it. Drag to look around.'
       : mined < 8 && !bank.crystal ? 'Everything anyone mines goes into this one shared bank.'
       : !bank.crystal && (v('gravity') as number) > 0.3 ? 'Crystal glitters on the floating island to the east. The steps up are three blocks high, so gravity has to go.'
       : !bank.crystal && v('stone') && v('water') === 'liquid' ? 'The gravity is low enough now. Find the sandy jetty in the east and jump up to the crystal.'
@@ -235,6 +235,13 @@ function play(room: string, who: { name: string; code?: string }) {
       case 'joined': write(person(e.id), ' arrived.'); break;
       case 'left': write(person(e.id), ' left.'); break;
       case 'caught': write(person(e.id), ' caught a glitch and shook a shard out of it.'); break;
+      case 'fire': write(person(e.id), ' caught fire.'); bubble(e.id as number, 'AAAAAH'); break;
+      case 'frozen': write(person(e.id), ' is frozen solid.'); break;
+      case 'died':
+        s.burst(x, y, '#4b3350', 22); s.burst(x, y, '#ff8a3c', 14);
+        write(person(e.id), ` burned to a crisp and starts over${e.lost ? `, losing a tally of ${e.lost} mined` : ''}.`);
+        if (e.id === me) showBanner('back to the village, back to zero', 'you died');
+        break;
       case 'splash': write(person(e.id), ' lost the ground underfoot and washed up in the village.'); break;
       case 'eaten': s.burst(x, y, ORE_COLOR.glitch, 12); break;
       case 'rule': if (e.action === 'explode') s.burst(x, y, '#ffb547', 18); else if (e.action === 'transmute_rock' || e.action === 'rewind_rocks') s.burst(x, y, ORE_COLOR.voidstone, 10); break;
@@ -283,7 +290,7 @@ function play(room: string, who: { name: string; code?: string }) {
     if (at) el.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px) translate(-50%, -100%)`;
   };
 
-  function positions(p: [number, number, number, 0 | 1][], m: [number, number, number][], c: number) {
+  function positions(p: Position[], m: [number, number, number][], c: number) {
     s.setPlayers(p, color); s.setCreatures(m); s.clock = c;
     clock.textContent = c < DAY / 2 ? 'day' : 'night';
     const here = near();

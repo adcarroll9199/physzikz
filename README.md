@@ -37,6 +37,7 @@ playing is disconnected for a moment and rejoins by itself.
 |---|---|
 | Laws, options, prices, instability | `src/shared/laws.ts` |
 | Words, limits and prices for typed laws | `src/shared/lawscript.ts` |
+| What counts as swearing | `src/shared/swears.ts` |
 | The island | `src/shared/map.ts` |
 | How the world behaves | `src/shared/world.ts` |
 | How it looks | `src/client/scene.ts`, `src/client/style.css` |

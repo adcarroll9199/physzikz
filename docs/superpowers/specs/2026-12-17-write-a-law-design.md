@@ -36,3 +36,12 @@ the bank. Erasing and rolling back are free from anywhere.
 ## Zero gravity
 Walk over water and walls; rocks drift. When it ends, anyone over water washes
 up in the village.
+
+## Penalties (asked for on 2026-12-17)
+Example given: "if you swear in the chat, your character catches on fire and
+you die (aka reset)". *(All details below are my call.)*
+- Triggers `player.swears` (editable list in `src/shared/swears.ts`) and
+  `player.says <word>`. Effects `burn` and `freeze`, on player, others or everyone.
+- Dying: three seconds alight, then back to the village with the personal mined
+  tally at zero. The bank is shared, so it is not touched.
+- Six seconds of mercy after dying, so no rule can trap someone in a loop.

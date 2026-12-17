@@ -4,8 +4,8 @@ import { SIZE, T, HUTS, WALL_HEIGHT, SKY, at, generateMap, inside } from '../sha
 import type { GameMap, NodeKind } from '../shared/map.ts';
 import { initialLaws } from '../shared/laws.ts';
 import type { LawState, Value } from '../shared/laws.ts';
-import { DAY, TICK_MS } from '../shared/world.ts';
-import type { NodeRow } from '../shared/world.ts';
+import { BURNING, BUSY, DAY, FROZEN, TICK_MS } from '../shared/world.ts';
+import type { NodeRow, Position } from '../shared/world.ts';
 import { ORE_COLOR } from './dom.ts';
 
 const H = 0.5; // height of one block step, in tiles
@@ -18,7 +18,7 @@ export type Pick =
   | { t: 'tile'; x: number; y: number };
 
 interface Mover { group: THREE.Group; from: THREE.Vector3; to: THREE.Vector3; t0: number; ms: number; arc: number; x: number; y: number; fresh: boolean }
-interface Body extends Mover { legs: THREE.Object3D[]; arm: THREE.Object3D; busy: boolean; face: number }
+interface Body extends Mover { legs: THREE.Object3D[]; arm: THREE.Object3D; busy: boolean; face: number; state: number; flames: THREE.Group; ice: THREE.Mesh }
 interface Rock { mesh: THREE.Mesh; kind: NodeKind; x: number; y: number; alive: boolean; born: number; shake: number; id: number }
 
 const paint = (g: THREE.BufferGeometry, color: string) => {
@@ -308,15 +308,16 @@ export class Scene {
     return { group, from: new THREE.Vector3(), to: new THREE.Vector3(), t0: 0, ms: 1, arc: 0, x: 0, y: 0, fresh: true };
   }
 
-  setPlayers(rows: [number, number, number, 0 | 1][], color: (id: number) => string) {
+  setPlayers(rows: Position[], color: (id: number) => string) {
     const seen = new Set(rows.map((r) => r[0]));
     for (const [id, b] of this.bodies) if (!seen.has(id)) { this.scene.remove(b.group); this.bodies.delete(id); }
-    for (const [id, x, y, busy] of rows) {
+    for (const [id, x, y, state] of rows) {
       let b = this.bodies.get(id);
       if (!b) { b = this.makeBody(color(id)); this.bodies.set(id, b); }
       if (b.x !== x || b.y !== y) b.face = Math.atan2(x - b.x, y - b.y);
       this.move(b, x, y, TICK_MS * 1.08);
-      b.busy = !!busy;
+      b.busy = !!(state & BUSY);
+      b.state = state; b.flames.visible = !!(state & BURNING); b.ice.visible = !!(state & FROZEN);
     }
   }
   private makeBody(color: string): Body {
@@ -336,7 +337,19 @@ export class Scene {
     const arm = part(merge(
       box(0.12, 0.4, 0.16, 0, -0.18, 0, color), box(0.05, 0.62, 0.05, 0, -0.34, 0.26, '#8a5b43', 0, 0), box(0.07, 0.09, 0.5, 0, -0.04, 0.28, '#d7d0e6'),
     ), group, 0.28, 0.8);
-    return { ...this.mover(group), legs, arm, busy: false, face: 0 };
+    const flames = new THREE.Group();
+    for (const [x, z, r, tall, c] of [[0, 0, 0.34, 1.5, '#ff6a2b'], [-0.2, 0.14, 0.2, 1, '#ffb547'], [0.2, 0.1, 0.18, 1.15, '#ff8a3c'], [0.04, -0.2, 0.2, 0.9, '#ffd98a']] as const) {
+      const g = new THREE.ConeGeometry(r, tall, 5);
+      g.translate(0, tall / 2, 0);
+      const flame = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.72, depthWrite: false }));
+      flame.position.set(x, 0.15, z); flames.add(flame);
+    }
+    const ice = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.45, 0.8),
+      new THREE.MeshStandardMaterial({ color: '#bdf0ff', transparent: true, opacity: 0.5, roughness: 0.1, depthWrite: false }));
+    ice.position.y = 0.72; ice.rotation.y = 0.2;
+    flames.visible = ice.visible = false;
+    group.add(flames, ice);
+    return { ...this.mover(group), legs, arm, busy: false, face: 0, state: 0, flames, ice };
   }
 
   setCreatures(rows: [number, number, number][]) {
@@ -360,7 +373,7 @@ export class Scene {
   // ---- Effects ------------------------------------------------------------
 
   burst(x: number, y: number, color: string, count = 8) {
-    const c = new THREE.Color(color), base = this.heightOf(x, y) + 0.5;
+    const c = new THREE.Color(color), base = this.heightOf(Math.round(x), Math.round(y)) + 0.5;
     for (let i = 0; i < count; i++) {
       const b = this.bitData[this.nextBit];
       b.p.set(x, base, y); b.life = 1;
@@ -492,7 +505,12 @@ export class Scene {
       b.group.scale.setScalar(s);
       const swing = walking ? Math.sin(t * 0.016) * 0.7 : 0;
       b.legs[0].rotation.x = swing; b.legs[1].rotation.x = -swing;
-      b.arm.rotation.x = b.busy ? -1.2 + Math.sin(t * 0.0105) * 0.9 : -swing * 0.6;
+      if (b.flames.visible) {
+        b.flames.children.forEach((f, i) => { f.scale.set(1, 0.75 + Math.abs(Math.sin(t * 0.012 + i * 1.9)) * 0.5, 1); f.rotation.y = t * 0.004 + i; });
+        b.legs[0].rotation.x = Math.sin(t * 0.03) * 0.9; b.legs[1].rotation.x = -b.legs[0].rotation.x;
+        if (Math.random() < dt * 14) this.burst(b.group.position.x, b.group.position.z, Math.random() < 0.5 ? '#ff8a3c' : '#ffd98a', 1);
+      }
+      b.arm.rotation.x = b.flames.visible ? -2.6 + Math.sin(t * 0.025) * 0.5 : b.busy ? -1.2 + Math.sin(t * 0.0105) * 0.9 : -swing * 0.6;
     }
     for (const c of this.creatures.values()) {
       glide(c);

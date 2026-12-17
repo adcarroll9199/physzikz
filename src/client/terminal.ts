@@ -16,6 +16,8 @@ const HELP = `Change a law:   gravity = 0.45
 Write a rule:   when rock.mined do explode
                 when tree.cut at night do launch everyone
                 every 30 seconds chance 50% do grow 3 trees
+Punish people:  when player.swears do burn player
+                when player.says banana do freeze player
 Other words:    laws, rules, undo gravity, erase 1, clear
 Tab completes the first suggestion. Up brings back your last line.`;
 

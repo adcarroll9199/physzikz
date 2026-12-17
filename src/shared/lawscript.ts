@@ -10,7 +10,7 @@ export const MAX_TEXT = 140;
 
 export type Who = 'player' | 'others' | 'everyone';
 export interface Act { verb: string; n: number; who: Who }
-export interface Rule { when: string; every: number; time: 'day' | 'night' | null; chance: number; acts: Act[] }
+export interface Rule { when: string; /** For player.says: the word to listen for. */ word: string; every: number; time: 'day' | 'night' | null; chance: number; acts: Act[] }
 export type Parsed =
   | { ok: true; kind: 'set'; slot: Slot; value: Value; text: string }
   | { ok: true; kind: 'rule'; rule: Rule; text: string }
@@ -29,6 +29,8 @@ const TRIGGERS: Record<string, { rate: number; says: string }> = {
   'player.steps': { rate: 2, says: 'Every fifth step someone takes' },
   'player.touches': { rate: 0.8, says: 'When two players come side by side' },
   'player.speaks': { rate: 1.5, says: 'When someone chats' },
+  'player.swears': { rate: 0.6, says: 'When someone swears in chat' },
+  'player.says': { rate: 0.8, says: 'When someone says' },
   'sun.sets': { rate: 0.5, says: 'When night falls, once for each player' },
   'sun.rises': { rate: 0.5, says: 'When morning comes, once for each player' },
 };
@@ -46,6 +48,8 @@ const VERBS: Record<string, Verb> = {
   grow: { form: ['N', 'tree'], max: 5, cost: { wood: 20, copper: 10 }, chaos: 4, says: (a) => (a.n > 1 ? `${a.n} trees spring up` : 'a tree springs up') },
   launch: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 25, iron: 10 }, crowd: { iron: 100, crystal: 25 }, chaos: 6, says: (a) => `${people(a.who)} is thrown somewhere nearby` },
   send: { form: ['WHO', 'home'], who: ['player', 'others', 'everyone'], cost: { copper: 15, iron: 5 }, crowd: { iron: 50, crystal: 10 }, chaos: 5, says: (a) => `${people(a.who)} is sent to the village` },
+  burn: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 30, iron: 20 }, crowd: { iron: 120, crystal: 30 }, chaos: 6, says: (a) => `${people(a.who)} catches fire, dies and starts over` },
+  freeze: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 20, iron: 10 }, crowd: { iron: 70, crystal: 15 }, chaos: 4, says: (a) => `${people(a.who)} is frozen solid for five seconds` },
   gather: { form: ['everyone'], cost: { iron: 60, crystal: 12 }, chaos: 8, says: () => 'everyone is pulled to that spot' },
   swap: { form: ['players'], cost: { copper: 20, iron: 15 }, chaos: 5, says: () => 'they trade places with another player' },
   explode: { form: ['N'], max: 3, cost: { iron: 30, crystal: 6 }, chaos: 12, grows: (n) => n * n, says: (a) => `everything within ${a.n} ${a.n > 1 ? 'tiles' : 'tile'} is mined too` },
@@ -74,7 +78,10 @@ export const lawNamed = (name: string) => NAMES.get(name.trim().toLowerCase().re
 
 const IGNORED = new Set(['the', 'a', 'an', 'then']);
 const tokenize = (text: string) => text.toLowerCase().replace(/_/g, ' ').replace(/->/g, ' do ').replace(/=/g, ' = ')
-  .replace(/[,;]/g, ' ').split(/\s+/).filter((w) => w && !IGNORED.has(w));
+  .replace(/[,;"\u201c\u201d]/g, ' ')
+  // People write "if you swear" as readily as "when player.swears".
+  .replace(/^\s*if\s/, 'when ').replace(/^(\s*when\s+)(?:you|someone|anyone|a player|player)[\s.]+(swear|speak|say|step|touche)s?\b/, '$1player.$2s')
+  .replace(/^(\s*when\s+)(rock|tree|copper|iron|crystal|voidstone|glitch|sun)\s+(mined|cut|caught|sets|rises)\b/, '$1$2.$3').split(/\s+/).filter((w) => w && !IGNORED.has(w));
 
 function nearest(word: string, words: Iterable<string>): string | null {
   let best: string | null = null, bestD = Math.min(3, Math.ceil(word.length / 2));
@@ -141,7 +148,7 @@ function parseSetting(w: string[]): Parsed {
 }
 
 function parseRule(w: string[]): Rule {
-  const rule: Rule = { when: '', every: 0, time: null, chance: 100, acts: [] };
+  const rule: Rule = { when: '', word: '', every: 0, time: null, chance: 100, acts: [] };
   let i = 1;
   if (w[0] === 'every') {
     const n = numeric(w[i++]);
@@ -150,6 +157,12 @@ function parseRule(w: string[]): Rule {
     if (w[i] && /^sec(ond)?s?$/.test(w[i])) i++;
     rule.every = n;
   } else rule.when = choose(w[i++], Object.keys(TRIGGERS), 'what sets it off');
+  if (rule.when === 'player.says') {
+    const word = w[i++];
+    if (!word || ['do', 'at', 'chance'].includes(word)) throw new Wrong('Which word? For example, when player.says banana do freeze player.');
+    if (!/^[\p{L}\p{N}]{2,16}$/u.test(word)) throw new Wrong('Listen for a single word of 2 to 16 letters.');
+    rule.word = word;
+  }
 
   for (; w[i] !== 'do'; i++) {
     if (w[i] === 'at') rule.time = choose(w[++i], ['night', 'day'], 'a time') as 'night' | 'day';
@@ -190,7 +203,7 @@ function actText(a: Act): string {
 }
 /** The tidy way to write a rule. This is what gets stored and shown. */
 export function ruleText(r: Rule): string {
-  return [r.every ? `every ${r.every} seconds` : `when ${r.when}`, r.time && `at ${r.time}`, r.chance < 100 && `chance ${r.chance}%`,
+  return [r.every ? `every ${r.every} seconds` : `when ${r.when}${r.word && ` ${r.word}`}`, r.time && `at ${r.time}`, r.chance < 100 && `chance ${r.chance}%`,
     `do ${r.acts.map(actText).join(' and ')}`].filter(Boolean).join(' ');
 }
 
@@ -214,7 +227,7 @@ export function quote(p: Parsed & { ok: true }): Quote {
   }
   const cost: Cost = {};
   for (const o of ORES) if (raw[o]) cost[o] = Math.max(1, Math.round(raw[o]));
-  const start = r.every ? `Every ${r.every} seconds, near one of you` : TRIGGERS[r.when].says;
+  const start = r.every ? `Every ${r.every} seconds, near one of you` : `${TRIGGERS[r.when].says}${r.word && ` "${r.word}"`}`;
   const note = `${start}${r.time ? `, but only ${r.time === 'night' ? 'at night' : 'by day'}` : ''}${r.chance < 100 ? `, ${r.chance}% of the time` : ''}: ${r.acts.map((a) => VERBS[a.verb].says(a)).join(', and ')}.`;
   return { cost, chaos: Math.max(1, Math.round(chaos)), note };
 }
@@ -240,6 +253,7 @@ function following(w: string[]): string[] {
   if (go < 0) {
     if (w.length === 1) return w[0] === 'every' ? ['10', '30', '60'] : Object.keys(TRIGGERS);
     if (w[0] === 'every' && w.length === 2) return ['seconds'];
+    if (w[1] === 'player.says' && w.length === 2) return ['banana', 'sorry', 'lag'];
     if (last === 'at') return ['night', 'day'];
     if (last === 'chance') return ['10%', '25%', '50%'];
     return ['do', ...(w.includes('at') ? [] : ['at']), ...(w.includes('chance') ? [] : ['chance'])];

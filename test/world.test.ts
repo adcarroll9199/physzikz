@@ -290,3 +290,59 @@ test('worlds saved by the first version keep their laws', () => {
   assert.equal(w.law('r1.do'), 'explode');
   assert.deepEqual(w.history.gravity, [1, 0.5]);
 });
+
+test('swear, burn, die, start over', () => {
+  const w = make(), p = join(w, 'Ada'), q = join(w, 'Bo');
+  rich(w); p.mined = 30;
+  w.command(p, { t: 'write', text: 'if you swear do burn player' });
+  const bank = { ...w.bank };
+  w.command(p, { t: 'say', text: 'what a lovely rock' });
+  run(w, 20);
+  assert.equal(p.deaths, 0);
+  w.command(p, { t: 'walk', x: 40, y: 30 });
+  run(w, 10);
+  w.command(p, { t: 'say', text: 'oh shit' });
+  run(w, 4);
+  assert.ok(p.fire > 0, 'on fire first');
+  assert.equal(p.deaths, 0);
+  run(w, 12);
+  assert.deepEqual([p.deaths, p.mined, p.fire], [1, 0, 0]);
+  assert.ok(Math.hypot(p.x - 32, p.y - 34) < 3, 'back in the village');
+  assert.equal(q.deaths, 0, 'only the one who swore');
+  assert.deepEqual(w.bank, bank, 'the shared bank is untouched');
+  w.command(p, { t: 'say', text: 'shit' }); run(w, 5);
+  assert.equal(p.fire, 0, 'a moment of mercy after dying');
+  run(w, 30);
+  w.command(p, { t: 'say', text: 'shit' }); run(w, 20);
+  assert.equal(p.deaths, 2);
+  assert.equal([...World.load(JSON.parse(JSON.stringify(w.save()))).players.values()][0].deaths, 2);
+});
+
+test('a forbidden word freezes, then lets go', () => {
+  const w = make(), p = join(w, 'Ada');
+  rich(w);
+  w.command(p, { t: 'write', text: 'when player.says banana do freeze player' });
+  w.command(p, { t: 'say', text: 'bananas are fine' }); run(w, 3);
+  assert.equal(p.ice, 0, 'whole words only');
+  w.command(p, { t: 'say', text: 'BANANA!' }); run(w, 3);
+  assert.ok(p.ice > 0);
+  const was = [p.x, p.y];
+  w.command(p, { t: 'walk', x: 32, y: 38 }); w.command(p, { t: 'home' }); run(w, 6);
+  assert.deepEqual([p.x, p.y], was, 'stuck fast');
+  run(w, 40);
+  assert.equal(p.ice, 0);
+  w.command(p, { t: 'walk', x: 32, y: 38 }); run(w, 15);
+  assert.deepEqual([p.x, p.y], [32, 38]);
+});
+
+test('even a cruel world leaves time to play', () => {
+  const w = make(), p = join(w, 'Ada');
+  rich(w);
+  w.command(p, { t: 'write', text: 'every 5 seconds do burn everyone' });
+  let calm = 0;
+  for (let i = 0; i < 1000; i++) { w.step(); if (!p.fire) calm++; }
+  assert.ok(calm > 600, `only ${calm} calm ticks`);
+  w.command(p, { t: 'erase', text: 'every 5 seconds do burn everyone' });
+  run(w, 20); const died = p.deaths; run(w, 100);
+  assert.equal(p.deaths, died);
+});

@@ -5,11 +5,12 @@ import { SLOTS, ORES, RULE_IDS, initialLaws, instability, canAfford, legal, surc
 import type { Cost, LawState, Ore, Value } from './laws.ts';
 import { MAX_RULES, parse, quote } from './lawscript.ts';
 import type { Act, Rule, Who } from './lawscript.ts';
+import { swears, wordsIn } from './swears.ts';
 import { generateMap, inside, at, SIZE, T, WALL_HEIGHT } from './map.ts';
 import type { GameMap, NodeKind } from './map.ts';
 
 /** Raise this when browsers and the server must change together. */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const TICK_MS = 300;
 export const MAX_ONLINE = 4;
 export const MAX_NODES = 400;
@@ -22,10 +23,12 @@ const RARER: Partial<Record<NodeKind, NodeKind>> = { copper: 'iron', iron: 'crys
 /** What each word players can write does here. */
 const ACTION: Record<Act['verb'], string> = {
   grow: 'grow_tree', launch: 'launch_player', send: 'send_home', gather: 'gather', swap: 'swap_players', explode: 'explode',
-  rewind: 'rewind_rocks', rain: 'rain_ore', duplicate: 'duplicate_rock', transmute: 'transmute_rock', spawn: 'spawn_glitch',
+  burn: 'burn_player', freeze: 'freeze_player', rewind: 'rewind_rocks', rain: 'rain_ore', duplicate: 'duplicate_rock', transmute: 'transmute_rock', spawn: 'spawn_glitch',
 };
 const DEFAULT_AMOUNT: Record<string, number> = { rain_ore: 2 };
 const MAX_CREATURES = 12;
+/** Three seconds alight, five frozen, and six of mercy after dying so nobody is stuck in a loop. */
+const FIRE_TICKS = 10, ICE_TICKS = 17, SAFE_TICKS = 20;
 const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
 
 export interface GameNode {
@@ -37,23 +40,29 @@ type Goal = { t: 'walk'; x: number; y: number } | { t: 'mine'; id: number } | { 
 export interface Player {
   id: number; name: string; code: string; x: number; y: number; mined: number; online: boolean;
   goal: Goal | null; path: [number, number][]; budget: number; cooldown: number; steps: number;
+  deaths: number;
+  /** Ticks left: on fire, frozen, and safe from fire after dying. */
+  fire: number; ice: number; safe: number;
 }
-interface Context { x: number; y: number; player: Player; kind?: NodeKind; other?: Player }
+/** What a player is doing, added together, in the fourth number of a position. */
+export const BUSY = 1, BURNING = 2, FROZEN = 4;
+export type Position = [id: number, x: number, y: number, state: number];
+interface Context { x: number; y: number; player: Player; kind?: NodeKind; other?: Player; words?: Set<string> }
 export type GameEvent = { e: string; [k: string]: unknown };
 export type JoinResult = { ok: true; player: Player } | { ok: false; error: string };
 export type NodeRow = [id: number, kind: NodeKind, x: number, y: number, alive: 0 | 1];
 
 export interface Delta {
-  t: 's'; k: number; c: number; p: [number, number, number, 0 | 1][]; m: [number, number, number][];
+  t: 's'; k: number; c: number; p: Position[]; m: [number, number, number][];
   n?: NodeRow[]; r?: number[]; b?: Record<Ore, number>; l?: LawView; e?: GameEvent[]; who?: Roster;
 }
 export interface LawView { laws: LawState; active: LawState; undo: string[]; chaos: number; written: string[] }
 export interface Written { text: string; rule: Rule; chaos: number }
-export type Roster = { id: number; name: string; online: boolean; mined: number }[];
+export type Roster = { id: number; name: string; online: boolean; mined: number; deaths: number }[];
 export interface Welcome {
   t: 'welcome'; you: number; code: string; seed: number; c: number; nodes: NodeRow[];
   bank: Record<Ore, number>; law: LawView; who: Roster;
-  p: [number, number, number, 0 | 1][]; m: [number, number, number][];
+  p: Position[]; m: [number, number, number][];
 }
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -212,6 +221,7 @@ export class World {
       p = {
         id: this.nextId++, name, code: [...bytes].map((b) => letters[b % 32]).join(''), x: 0, y: 0, mined: 0,
         online: true, goal: null, path: [], budget: 0, cooldown: 0, steps: 0,
+        deaths: 0, fire: 0, ice: 0, safe: 0,
       };
       this.players.set(p.id, p);
       this.sendHome(p);
@@ -249,13 +259,18 @@ export class World {
         break;
       case 'use': if (this.nodes.get(id)?.alive) this.setGoal(p, { t: 'mine', id }); break;
       case 'catch': if (this.creatures.has(id)) this.setGoal(p, { t: 'catch', id }); break;
-      case 'home': this.sendHome(p); this.emit('home', { id: p.id }); break;
+      case 'home':
+        if (p.ice) { this.tell(p, "You're frozen solid. Give it a moment."); break; }
+        this.sendHome(p); this.emit('home', { id: p.id }); break;
       case 'say': {
         if (typeof m.text !== 'string') break;
         const text = m.text.replace(/[\p{C}]/gu, ' ').trim().slice(0, 120);
         if (!text) break;
         this.emit('say', { id: p.id, text });
-        this.fire('player.speaks', { x: p.x, y: p.y, player: p }, 0);
+        const ctx: Context = { x: p.x, y: p.y, player: p, words: wordsIn(text) };
+        this.fire('player.speaks', ctx, 0);
+        this.fire('player.says', ctx, 0);
+        if (swears(text)) this.fire('player.swears', ctx, 0);
         break;
       }
       case 'rewrite': this.rewrite(p, m.slot, m.to); break;
@@ -348,7 +363,11 @@ export class World {
     this.queue = this.queue.filter((q) => q.at > this.tick);
     for (const q of due) this.act(q.action, q.ctx, q.depth, q.n, q.who);
     this.fireTimers();
-    for (const p of this.online) { this.movePlayer(p); this.work(p); }
+    for (const p of this.online) {
+      this.suffer(p);
+      if (p.ice) continue;
+      this.movePlayer(p); this.work(p);
+    }
     this.checkTouches();
     this.regrow();
     this.glitch();
@@ -363,6 +382,19 @@ export class World {
     if (this.clock < before && this.law<number>('suns') > 0) {
       for (const p of this.online) this.fire('sun.rises', { x: p.x, y: p.y, player: p }, 0);
     }
+  }
+
+  private suffer(p: Player) {
+    if (p.ice) p.ice--;
+    if (p.safe) p.safe--;
+    if (p.fire && --p.fire === 0) this.die(p);
+  }
+  /** Back to the village with nothing to your name. The shared bank is left alone. */
+  private die(p: Player) {
+    this.emit('died', { id: p.id, x: p.x, y: p.y, lost: p.mined });
+    p.deaths++; p.mined = 0; p.ice = 0; p.safe = SAFE_TICKS;
+    this.changed.roster = true;
+    this.sendHome(p);
   }
 
   private movePlayer(p: Player) {
@@ -485,7 +517,7 @@ export class World {
       if (action !== 'nothing') this.enqueue(action, ctx, depth);
     }
     for (const { rule } of this.written) {
-      if (rule.when === trigger || (trigger === 'rock.mined' && rule.when === `${ctx.kind}.mined`)) this.runRule(rule, ctx, depth);
+      if ((rule.when === trigger && (!rule.word || ctx.words?.has(rule.word))) || (trigger === 'rock.mined' && rule.when === `${ctx.kind}.mined`)) this.runRule(rule, ctx, depth);
     }
   }
   private enqueue(action: string, ctx: Context, depth: number, n = DEFAULT_AMOUNT[action] ?? 1, who: Who = 'player') {
@@ -557,6 +589,20 @@ export class World {
         break;
       case 'send_home':
         for (const q of people) { this.sendHome(q); this.emit('launch', { id: q.id }); }
+        break;
+      case 'burn_player':
+        for (const q of people) {
+          if (q.fire || q.safe) continue;
+          q.fire = FIRE_TICKS; q.ice = 0;
+          this.emit('fire', { id: q.id });
+        }
+        break;
+      case 'freeze_player':
+        for (const q of people) {
+          if (q.ice || q.fire || q.safe) continue;
+          q.ice = ICE_TICKS;
+          this.emit('frozen', { id: q.id });
+        }
         break;
       case 'gather':
         for (const q of this.online) {
@@ -649,10 +695,10 @@ export class World {
   }
   private tell(p: Player, text: string) { this.emit('tell', { to: p.id, text }); }
   private row = (n: GameNode): NodeRow => [n.id, n.kind, n.x, n.y, n.alive ? 1 : 0];
-  private positions = () => this.online.map((p): [number, number, number, 0 | 1] =>
-    [p.id, p.x, p.y, p.goal?.t === 'mine' && !p.path.length ? 1 : 0]);
+  private positions = () => this.online.map((p): Position =>
+    [p.id, p.x, p.y, (p.goal?.t === 'mine' && !p.path.length && !p.ice ? BUSY : 0) + (p.fire ? BURNING : 0) + (p.ice ? FROZEN : 0)]);
   private creatureRows = () => [...this.creatures.values()].map((c): [number, number, number] => [c.id, c.x, c.y]);
-  private roster = (): Roster => [...this.players.values()].map(({ id, name, online, mined }) => ({ id, name, online, mined }));
+  private roster = (): Roster => [...this.players.values()].map(({ id, name, online, mined, deaths }) => ({ id, name, online, mined, deaths }));
   private lawView = (): LawView => ({
     laws: this.laws,
     active: this.flicker ? { ...this.laws, [this.flicker.slot]: this.flicker.to } : this.laws,
@@ -688,7 +734,7 @@ export class World {
       v: 2, seed: this.map.seed, tick: this.tick, clock: this.clock, nextId: this.nextId,
       bank: this.bank, laws: this.laws, history: this.history, written: this.written.map((r) => r.text),
       nodes: [...this.nodes.values()],
-      players: [...this.players.values()].map(({ id, name, code, x, y, mined }) => ({ id, name, code, x, y, mined })),
+      players: [...this.players.values()].map(({ id, name, code, x, y, mined, deaths }) => ({ id, name, code, x, y, mined, deaths })),
     };
   }
   static load(s: ReturnType<World['save']>, rng?: () => number): World {
@@ -711,7 +757,7 @@ export class World {
     w.nodes.clear(); w.nodeAt.clear(); w.changedNodes.clear();
     for (const n of s.nodes) { w.nodes.set(n.id, { ...n }); w.nodeAt.set(at(n.x, n.y), w.nodes.get(n.id)!); }
     for (const p of s.players) {
-      w.players.set(p.id, { ...p, online: false, goal: null, path: [], budget: 0, cooldown: 0, steps: 0 });
+      w.players.set(p.id, { ...p, deaths: p.deaths ?? 0, online: false, goal: null, path: [], budget: 0, cooldown: 0, steps: 0, fire: 0, ice: 0, safe: 0 });
     }
     w.lawsChanged();
     return w;

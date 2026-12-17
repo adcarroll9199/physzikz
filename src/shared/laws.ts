@@ -40,6 +40,7 @@ const triggers = (key: string, initial: string) => slot(key, initial, ([
   ['player.touches', 'Two players come side by side.'],
   ['player.speaks', 'Someone says something in chat.'],
   ['sun.sets', 'Night falls. Fires once for each player.'],
+  ['player.swears', 'Someone swears in chat.'],
 ] as const).map(([v, n]) => opt(v, n, v === initial ? 0 : 2, v === initial ? {} : { copper: 15, iron: 10 })));
 
 const actions = (key: string) => slot(key, 'nothing', [
@@ -52,6 +53,8 @@ const actions = (key: string) => slot(key, 'nothing', [
   opt('rain_ore', 'A little ore falls from the sky.', 10, { crystal: 10, glitch: 3 }),
   opt('duplicate_rock', 'A copy of the rock appears next to it.', 14, { voidstone: 5 }),
   opt('transmute_rock', 'The nearest rock becomes the next rarer ore.', 14, { voidstone: 8, glitch: 4 }),
+  opt('burn_player', 'They catch fire, die, and start over.', 6, { copper: 30, iron: 20 }),
+  opt('freeze_player', 'They are frozen solid for five seconds.', 4, { copper: 20, iron: 10 }),
 ]);
 
 export const LAWS: Law[] = [

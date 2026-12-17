@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse, quote, suggest, ruleText } from '../src/shared/lawscript.ts';
 import type { Parsed } from '../src/shared/lawscript.ts';
+import { swears } from '../src/shared/swears.ts';
 import { ORES, SLOTS, legal, surcharge, weigh } from '../src/shared/laws.ts';
 import type { Cost } from '../src/shared/laws.ts';
 
@@ -65,6 +66,22 @@ test('short names mean what people expect', () => {
     assert.equal(good(`${name} = ${value}`).text, `${full} = ${value}`);
     assert.equal(good(`${full} = ${value}`).text, `${full} = ${value}`);
   }
+});
+
+test('penalties can be written the way people say them', () => {
+  for (const t of ['when player.swears do burn player', 'if you swear do burn player', 'When someone swears -> burn_player']) {
+    assert.equal(good(t).text, 'when player.swears do burn player');
+  }
+  assert.deepEqual(price('when player.swears do burn player'), { copper: 18, iron: 12 });
+  assert.equal(good('if someone says "Banana" at night do freeze others').text, 'when player.says banana at night do freeze others');
+  assert.ok(worth(price('when player.swears do freeze player')) < worth(price('when player.swears do burn player')));
+  assert.ok(worth(price('when player.swears do burn player')) * 4 < worth(price('when player.swears do burn everyone')));
+  bad('when player.says do burn player', /Which word/); bad('when player.says <b>hi</b> do burn player', /single word/);
+});
+
+test('swearing is spotted, and innocent words are not', () => {
+  for (const t of ['oh shit', 'SHIT!', 'what the fuck', 'f*ck off', 'sh1t', 'shiiiiit', 'you bastards', 'damn, missed', 'bullshit.', 'kick his ass', '$hit']) assert.ok(swears(t), t);
+  for (const t of ['hello', 'Scunthorpe', 'class', 'pass the copper', 'assassin', 'grass', 'shift over', 'as if', 'cocktail', 'mine 55 iron', '***', '* * *', 'assess this', 'bass', 'scrap', 'passing', 'it was 455 wood', 'dampen', '']) assert.ok(!swears(t), t);
 });
 
 test('mistakes explain themselves', () => {

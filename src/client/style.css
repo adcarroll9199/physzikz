@@ -42,7 +42,7 @@ h1, h2, b { font-weight: 500; }
 .ore { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ore i, .people i { width: 9px; height: 9px; flex: none; transform: rotate(45deg); }
 .ore.short { color: var(--bad); }
-.side { width: 190px; flex: none; display: grid; gap: 8px; background: var(--panel); padding: 9px 13px 10px; border-radius: 4px; font-size: 13px; }
+.side { width: 225px; flex: none; display: grid; gap: 8px; background: var(--panel); padding: 9px 13px 10px; border-radius: 4px; font-size: 13px; }
 .chaos label { display: flex; justify-content: space-between; }
 .bar { height: 5px; background: var(--raised); margin-top: 4px; } .bar i { display: block; height: 100%; width: 0; background: #ff4fa3; transition: width .5s; }
 .people { display: grid; gap: 2px; } .people div { display: flex; align-items: center; gap: 8px; } .people span { margin-left: auto; color: var(--dim); white-space: nowrap; }
@@ -110,7 +110,7 @@ h1, h2, b { font-weight: 500; }
 
 @media (max-width: 720px) {
   .terminal { resize: none; height: min(400px, 62dvh); } .prompt input { font-size: 16px; }
-  .top { inset-inline: 8px; } .bank { font-size: 12px; padding: 7px 10px; gap: 2px 12px; } .side { width: 150px; font-size: 12px; padding: 7px 10px; }
+  .top { inset-inline: 8px; } .bank { font-size: 12px; padding: 7px 10px; gap: 2px 12px; } .side { width: 168px; font-size: 12px; padding: 7px 10px; }
   .chat { left: 8px; bottom: calc(62px + env(safe-area-inset-bottom)); width: calc(100vw - 16px); } .log { max-height: 88px; } .chat input { font-size: 16px; }
   .tools { left: 8px; right: 8px; } .tools button { flex: 1; text-align: center; padding: 11px 6px; } .hint { font-size: 13px; }
 }
