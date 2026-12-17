@@ -8,6 +8,7 @@ import { Scene } from './scene.ts';
 import type { Pick } from './scene.ts';
 import { lineText, oreChip } from './lawlist.ts';
 import { Terminal } from './terminal.ts';
+import { at, T } from '../shared/map.ts';
 import { h, colorOf, ORE_COLOR } from './dom.ts';
 import { roomFrom } from './room.ts';
 
@@ -247,10 +248,12 @@ function play(room: string, who: { name: string; code?: string }) {
       case 'caught': write(person(e.id), ' caught a glitch and shook a shard out of it.'); break;
       case 'fire': write(person(e.id), ' caught fire.'); bubble(e.id as number, 'AAAAAH'); break;
       case 'frozen': write(person(e.id), ' is frozen solid.'); break;
+      case 'sinking': s.burst(x, y, '#d5f4f6', 16); bubble(e.id as number, 'glub'); break;
       case 'died':
-        s.burst(x, y, '#4b3350', 22); s.burst(x, y, '#ff8a3c', 14);
-        write(person(e.id), ` burned to a crisp and starts over${e.lost ? `, losing a tally of ${e.lost} mined` : ''}.`);
-        if (e.id === me) showBanner('back to the village, back to zero', 'you died');
+        s.burst(x, y, e.cause === 'water' ? '#d5f4f6' : '#4b3350', 22);
+        if (e.cause !== 'water') s.burst(x, y, '#ff8a3c', 14);
+        write(person(e.id), ` ${e.cause === 'water' ? 'walked into the sea and drowned' : 'burned to a crisp'}. Back to the village${e.lost ? `, losing a tally of ${e.lost} mined` : ''}.`);
+        if (e.id === me) showBanner('back to the village, back to zero', e.cause === 'water' ? 'you drowned' : 'you died');
         break;
       case 'splash': write(person(e.id), ' lost the ground underfoot and washed up in the village.'); break;
       case 'eaten': s.burst(x, y, ORE_COLOR.glitch, 12); break;
@@ -261,7 +264,9 @@ function play(room: string, who: { name: string; code?: string }) {
 
   const VERB: Record<string, string> = { tree: 'Cut tree', copper: 'Mine copper', iron: 'Mine iron', crystal: 'Mine crystal', voidstone: 'Mine voidstone' };
   s.onHover = (p, x, y) => {
-    const text = !p || p.t === 'tile' ? '' : p.t === 'node' ? VERB[p.kind] : p.t === 'creature' ? 'Catch glitch' : 'Open the Terminal';
+    // Deep water looks like any other tile, so say what walking in would mean.
+    const deep = p?.t === 'tile' && s.map.type[at(p.x, p.y)] === T.water && law?.active.water !== 'ice' && law?.active.gravity !== 0;
+    const text = deep ? 'Deep water. Walk in and you drown.' : !p || p.t === 'tile' ? '' : p.t === 'node' ? VERB[p.kind] : p.t === 'creature' ? 'Catch glitch' : 'Open the Terminal';
     tip.hidden = !text; tip.textContent = text;
     tip.style.transform = `translate(${x + 14}px, ${y + 16}px)`;
     s.canvas.style.cursor = text ? 'pointer' : 'default';

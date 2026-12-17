@@ -6,6 +6,9 @@ people playing: what's different for them, and anything a developer must know.
 
 ## 2026-12-17
 
+- Walking into deep water drowns you (back to the village, your mined tally at
+  zero), unless water is ice or gravity is off. Hovering over deep water warns
+  you. A law that makes water safe while someone is sinking rescues them. PROTOCOL 5.
 - Handoff documents for anyone working on the code with their own AI assistant:
   `AGENTS.md` (also read through `CLAUDE.md`) and this changelog, kept in step
   with the code by `npm run check:context` on every commit, on GitHub, and

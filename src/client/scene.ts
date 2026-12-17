@@ -4,7 +4,7 @@ import { SIZE, T, HUTS, WALL_HEIGHT, SKY, at, generateMap, inside } from '../sha
 import type { GameMap, NodeKind } from '../shared/map.ts';
 import { initialLaws } from '../shared/laws.ts';
 import type { LawState, Value } from '../shared/laws.ts';
-import { BURNING, BUSY, DAY, FROZEN, TICK_MS } from '../shared/world.ts';
+import { BURNING, BUSY, DAY, FROZEN, SINKING, TICK_MS } from '../shared/world.ts';
 import type { NodeRow, Position } from '../shared/world.ts';
 import { ORE_COLOR } from './dom.ts';
 
@@ -18,7 +18,7 @@ export type Pick =
   | { t: 'tile'; x: number; y: number };
 
 interface Mover { group: THREE.Group; from: THREE.Vector3; to: THREE.Vector3; t0: number; ms: number; arc: number; x: number; y: number; fresh: boolean }
-interface Body extends Mover { legs: THREE.Object3D[]; arm: THREE.Object3D; busy: boolean; face: number; state: number; flames: THREE.Group; ice: THREE.Mesh }
+interface Body extends Mover { legs: THREE.Object3D[]; arm: THREE.Object3D; busy: boolean; face: number; state: number; flames: THREE.Group; ice: THREE.Mesh; sinkFrom: number }
 interface Rock { mesh: THREE.Mesh; kind: NodeKind; x: number; y: number; alive: boolean; born: number; shake: number; id: number }
 
 const paint = (g: THREE.BufferGeometry, color: string) => {
@@ -317,6 +317,7 @@ export class Scene {
       if (b.x !== x || b.y !== y) b.face = Math.atan2(x - b.x, y - b.y);
       this.move(b, x, y, TICK_MS * 1.08);
       b.busy = !!(state & BUSY);
+      if (state & SINKING && !(b.state & SINKING)) b.sinkFrom = performance.now();
       b.state = state; b.flames.visible = !!(state & BURNING); b.ice.visible = !!(state & FROZEN);
     }
   }
@@ -349,7 +350,7 @@ export class Scene {
     ice.position.y = 0.72; ice.rotation.y = 0.2;
     flames.visible = ice.visible = false;
     group.add(flames, ice);
-    return { ...this.mover(group), legs, arm, busy: false, face: 0, state: 0, flames, ice };
+    return { ...this.mover(group), legs, arm, busy: false, face: 0, state: 0, flames, ice, sinkFrom: 0 };
   }
 
   setCreatures(rows: [number, number, number][]) {
@@ -505,12 +506,19 @@ export class Scene {
       b.group.scale.setScalar(s);
       const swing = walking ? Math.sin(t * 0.016) * 0.7 : 0;
       b.legs[0].rotation.x = swing; b.legs[1].rotation.x = -swing;
+      if (b.state & SINKING) {
+        // Going under: down past the head over about a second and a half, arms up, bubbles.
+        const k = Math.min(1, (t - b.sinkFrom) / 1400);
+        b.group.position.y -= k * k * 1.5;
+        b.arm.rotation.x = -2.8 + Math.sin(t * 0.03) * 0.4;
+        if (Math.random() < dt * 18) this.burst(b.group.position.x + (Math.random() - 0.5) * 0.4, b.group.position.z + (Math.random() - 0.5) * 0.4, '#d5f4f6', 1);
+      }
       if (b.flames.visible) {
         b.flames.children.forEach((f, i) => { f.scale.set(1, 0.75 + Math.abs(Math.sin(t * 0.012 + i * 1.9)) * 0.5, 1); f.rotation.y = t * 0.004 + i; });
         b.legs[0].rotation.x = Math.sin(t * 0.03) * 0.9; b.legs[1].rotation.x = -b.legs[0].rotation.x;
         if (Math.random() < dt * 14) this.burst(b.group.position.x, b.group.position.z, Math.random() < 0.5 ? '#ff8a3c' : '#ffd98a', 1);
       }
-      b.arm.rotation.x = b.flames.visible ? -2.6 + Math.sin(t * 0.025) * 0.5 : b.busy ? -1.2 + Math.sin(t * 0.0105) * 0.9 : -swing * 0.6;
+      if (!(b.state & SINKING)) b.arm.rotation.x = b.flames.visible ? -2.6 + Math.sin(t * 0.025) * 0.5 : b.busy ? -1.2 + Math.sin(t * 0.0105) * 0.9 : -swing * 0.6;
     }
     for (const c of this.creatures.values()) {
       glide(c);

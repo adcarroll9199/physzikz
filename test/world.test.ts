@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, MAX_NODES } from '../src/shared/world.ts';
+import type { Player } from '../src/shared/world.ts';
 import { SLOTS, ORES, initialLaws, instability } from '../src/shared/laws.ts';
 import type { Value } from '../src/shared/laws.ts';
 import { MAX_RULES } from '../src/shared/lawscript.ts';
-import { seeded, at, T, SKY, MINE } from '../src/shared/map.ts';
+import { seeded, at, T, SKY, MINE, SIZE } from '../src/shared/map.ts';
 
 const make = (seed = 7) => new World(seed, seeded(99));
 const join = (w: World, name: string, code?: string) => {
@@ -407,4 +408,93 @@ test('touching counts for whichever of the two is named', () => {
     bo.x = ada.x + 1; bo.y = ada.y; run(w, 4);
     assert.deepEqual([ada.ice > 0, bo.ice > 0], [name === 'Ada', name === 'Bo']);
   }
+});
+
+/** The nearest sea tile to a player's spot, with dry land beside it. */
+const shore = (w: World, p: { x: number; y: number }) => {
+  let best: [number, number] = [0, 0], d = Infinity;
+  for (let y = 1; y < SIZE - 1; y++) for (let x = 1; x < SIZE - 1; x++) {
+    if (w.map.type[at(x, y)] !== T.water || !w.standable(x + 1, y) && !w.standable(x - 1, y) && !w.standable(x, y + 1) && !w.standable(x, y - 1)) continue;
+    const e = Math.hypot(x - p.x, y - p.y);
+    if (e < d) { d = e; best = [x, y]; }
+  }
+  return best;
+};
+const walkInto = (w: World, p: Player) => {
+  const [x, y] = shore(w, p);
+  w.command(p, { t: 'walk', x, y });
+  for (let i = 0; i < 300 && w.map.type[at(p.x, p.y)] !== T.water; i++) w.step();
+  return [x, y];
+};
+
+test('walking into the sea drowns you, and you start over', () => {
+  const w = make(), p = join(w, 'Ada');
+  p.mined = 12;
+  const where = walkInto(w, p);
+  assert.deepEqual([p.x, p.y], where, 'walked right in');
+  assert.ok(p.sink > 0);
+  const stuck = [p.x, p.y];
+  w.command(p, { t: 'home' }); w.command(p, { t: 'walk', x: 32, y: 34 }); w.step();
+  assert.deepEqual([p.x, p.y], stuck, 'no way back out');
+  run(w, 8);
+  assert.deepEqual([p.deaths, p.mined, p.sink], [1, 0, 0]);
+  assert.ok(w.standable(p.x, p.y) && w.map.type[at(p.x, p.y)] !== T.water, 'back on land');
+});
+
+test('far out to sea counts too: you go in at the shore', () => {
+  const w = make(), p = join(w, 'Ada');
+  w.command(p, { t: 'walk', x: 1, y: 1 });
+  for (let i = 0; i < 300 && !p.sink; i++) w.step();
+  assert.ok(p.sink > 0);
+  run(w, 8); assert.equal(p.deaths, 1);
+});
+
+test('no path to dry land ever goes through the sea', () => {
+  for (const seed of [3, 7, 11, 19]) {
+    const w = make(seed), p = join(w, 'Ada');
+    for (const [x, y] of [[3, 32], [32, 60], [60, 32], [MINE.x, MINE.y + 4]]) {
+      if (!w.standable(x, y)) continue;
+      w.command(p, { t: 'walk', x, y });
+      for (let i = 0; i < 200; i++) { w.step(); assert.notEqual(w.map.type[at(p.x, p.y)], T.water, `seed ${seed} to ${x},${y}`); }
+    }
+    assert.equal(p.deaths, 0);
+  }
+});
+
+test('ice or zero gravity make the sea safe, even at the last moment', () => {
+  for (const law of ['water = ice', 'gravity = 0']) {
+    const w = make(), p = join(w, 'Ada');
+    rich(w);
+    w.command(p, { t: 'write', text: law });
+    walkInto(w, p);
+    run(w, 20);
+    assert.deepEqual([p.sink, p.deaths], [0, 0], law);
+  }
+  const w = make(), p = join(w, 'Ada'), bo = join(w, 'Bo');
+  rich(w);
+  walkInto(w, p);
+  assert.ok(p.sink > 0);
+  for (const o of ORES) w.bank[o] = 5000;
+  bo.x = 32; bo.y = 34;
+  w.command(bo, { t: 'write', text: 'water = ice' });
+  run(w, 10);
+  assert.deepEqual([p.deaths, p.sink], [0, 0], 'rescued');
+});
+
+test('other laws changing mid-drowning neither save nor wash you up', () => {
+  const w = make(), p = join(w, 'Ada'), bo = join(w, 'Bo');
+  rich(w); bo.x = 32; bo.y = 34;
+  walkInto(w, p);
+  w.command(bo, { t: 'write', text: 'speed = 0.9' });
+  run(w, 8);
+  assert.equal(p.deaths, 1);
+});
+
+test('nobody drowns from what others did to them', () => {
+  const w = make(), p = join(w, 'Ada');
+  const [x, y] = shore(w, p);
+  p.x = x; p.y = y; // as if swapped there by a rule
+  run(w, 10);
+  assert.equal(p.deaths, 0);
+  assert.notEqual(w.map.type[at(p.x, p.y)], T.water);
 });

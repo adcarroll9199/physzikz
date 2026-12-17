@@ -10,7 +10,7 @@ import { generateMap, inside, at, SIZE, T, WALL_HEIGHT } from './map.ts';
 import type { GameMap, NodeKind } from './map.ts';
 
 /** Raise this when browsers and the server must change together. */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 export const TICK_MS = 300;
 export const MAX_ONLINE = 4;
 export const MAX_NODES = 400;
@@ -29,6 +29,8 @@ const DEFAULT_AMOUNT: Record<string, number> = { rain_ore: 2 };
 const MAX_CREATURES = 12;
 /** Three seconds alight, five frozen, and six of mercy after dying so nobody is stuck in a loop. */
 const FIRE_TICKS = 10, ICE_TICKS = 17, SAFE_TICKS = 20;
+/** About a second and a half to go under. */
+const SINK_TICKS = 5;
 const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
 
 export interface GameNode {
@@ -43,9 +45,11 @@ export interface Player {
   deaths: number;
   /** Ticks left: on fire, frozen, and safe from fire after dying. */
   fire: number; ice: number; safe: number;
+  /** Ticks left before someone who walked into deep water drowns. */
+  sink: number;
 }
 /** What a player is doing, added together, in the fourth number of a position. */
-export const BUSY = 1, BURNING = 2, FROZEN = 4;
+export const BUSY = 1, BURNING = 2, FROZEN = 4, SINKING = 8;
 export type Position = [id: number, x: number, y: number, state: number];
 interface Context { x: number; y: number; player: Player; kind?: NodeKind; other?: Player; words?: Set<string> }
 export type GameEvent = { e: string; [k: string]: unknown };
@@ -120,7 +124,8 @@ export class World {
     this.instability = instability(this.laws, this.written.reduce((s, r) => s + r.chaos, 0));
     this.changed.laws = true;
     for (const p of this.players.values()) {
-      if (!this.standable(p.x, p.y)) { this.sendHome(p); this.emit('splash', { id: p.id }); }
+      // Washed up, not drowned: it wasn't their doing. Someone already going under stays under.
+      if (!p.sink && !this.standable(p.x, p.y)) { this.sendHome(p); this.emit('splash', { id: p.id }); }
     }
   }
 
@@ -138,14 +143,19 @@ export class World {
     const t = this.map.type[at(x, y)];
     return t !== T.hut && (t !== T.water || this.law('water') === 'ice' || this.weightless);
   }
+  /** Water that drowns anyone who walks in: liquid, with gravity on. */
+  deadly(x: number, y: number) {
+    return inside(x, y) && this.map.type[at(x, y)] === T.water && this.law('water') !== 'ice' && !this.weightless;
+  }
   private blocked(x: number, y: number) {
     const n = this.nodeAt.get(at(x, y));
     if (!n || !n.alive || this.law<number>('size') < 1) return false;
     return !(n.kind === 'tree' && this.law('trees') === 'sideways');
   }
-  private canStep(x: number, y: number, nx: number, ny: number) {
+  /** With `wade`, deep water counts as ground: only for someone who chose to walk into it. */
+  private canStep(x: number, y: number, nx: number, ny: number, wade = false) {
     const ok = (ax: number, ay: number) =>
-      this.standable(ax, ay) && !this.blocked(ax, ay) && this.height(ax, ay) - this.height(x, y) <= this.climb;
+      (this.standable(ax, ay) || (wade && this.deadly(ax, ay))) && !this.blocked(ax, ay) && this.height(ax, ay) - this.height(x, y) <= this.climb;
     if (!ok(nx, ny)) return false;
     return x === nx || y === ny || (ok(nx, y) && ok(x, ny));
   }
@@ -176,7 +186,7 @@ export class World {
   }
 
   /** Breadth-first search. Goes as near as possible when the goal is out of reach. */
-  private findPath(p: Player, done: (x: number, y: number) => boolean, toward?: { x: number; y: number }) {
+  private findPath(p: Player, done: (x: number, y: number) => boolean, toward?: { x: number; y: number }, wade = false) {
     const from = new Int32Array(SIZE * SIZE).fill(-1);
     const start = at(p.x, p.y), list = [start];
     from[start] = start;
@@ -190,7 +200,7 @@ export class World {
       }
       for (const [dx, dy] of AROUND) {
         const nx = x + dx, ny = y + dy;
-        if (!inside(nx, ny) || from[at(nx, ny)] !== -1 || !this.canStep(x, y, nx, ny)) continue;
+        if (!inside(nx, ny) || from[at(nx, ny)] !== -1 || !this.canStep(x, y, nx, ny, wade)) continue;
         from[at(nx, ny)] = here; list.push(at(nx, ny));
       }
     }
@@ -223,7 +233,7 @@ export class World {
       p = {
         id: this.nextId++, name, code: [...bytes].map((b) => letters[b % 32]).join(''), x: 0, y: 0, mined: 0,
         online: true, goal: null, path: [], budget: 0, cooldown: 0, steps: 0,
-        deaths: 0, fire: 0, ice: 0, safe: 0,
+        deaths: 0, fire: 0, ice: 0, safe: 0, sink: 0,
       };
       this.players.set(p.id, p);
       this.sendHome(p);
@@ -263,6 +273,7 @@ export class World {
       case 'catch': if (this.creatures.has(id)) this.setGoal(p, { t: 'catch', id }); break;
       case 'home':
         if (p.ice) { this.tell(p, "You're frozen solid. Give it a moment."); break; }
+        if (p.sink) { this.tell(p, "Too late. You're going under."); break; }
         this.sendHome(p); this.emit('home', { id: p.id }); break;
       case 'say': {
         if (typeof m.text !== 'string') break;
@@ -352,7 +363,8 @@ export class World {
   private repath(p: Player) {
     const g = p.goal!;
     let r: { found: boolean; path: [number, number][] };
-    if (g.t === 'walk') r = this.findPath(p, (x, y) => x === g.x && y === g.y, g);
+    // Only a walk that ends in deep water may go into it, so no path to dry land ever crosses the sea.
+    if (g.t === 'walk') r = this.findPath(p, (x, y) => x === g.x && y === g.y, g, this.deadly(g.x, g.y));
     else {
       const target = g.t === 'mine' ? this.nodes.get(g.id) : this.creatures.get(g.id);
       if (!target) { p.goal = null; p.path = []; return { found: true, path: [] }; }
@@ -375,7 +387,7 @@ export class World {
     this.fireTimers();
     for (const p of this.online) {
       this.suffer(p);
-      if (p.ice) continue;
+      if (p.ice || p.sink) continue;
       this.movePlayer(p); this.work(p);
     }
     this.checkTouches();
@@ -398,12 +410,16 @@ export class World {
     if (p.safe) p.safe--;
     // A moment of mercy after thawing too, or a fast rule could freeze someone for good.
     if (p.ice && --p.ice === 0) p.safe = SAFE_TICKS;
-    if (p.fire && --p.fire === 0) this.die(p);
+    if (p.fire && --p.fire === 0) this.die(p, 'fire');
+    // A law that freezes the sea or switches gravity off in time is a rescue.
+    if (!p.sink && this.deadly(p.x, p.y)) { this.sendHome(p); this.emit('splash', { id: p.id }); }
+    else if (p.sink && !this.deadly(p.x, p.y)) p.sink = 0;
+    else if (p.sink && --p.sink === 0) this.die(p, 'water');
   }
   /** Back to the village with nothing to your name. The shared bank is left alone. */
-  private die(p: Player) {
-    this.emit('died', { id: p.id, x: p.x, y: p.y, lost: p.mined });
-    p.deaths++; p.mined = 0; p.ice = 0; p.safe = SAFE_TICKS;
+  private die(p: Player, cause: 'fire' | 'water') {
+    this.emit('died', { id: p.id, x: p.x, y: p.y, lost: p.mined, cause });
+    p.deaths++; p.mined = 0; p.ice = 0; p.fire = 0; p.sink = 0; p.safe = SAFE_TICKS;
     this.changed.roster = true;
     this.sendHome(p);
   }
@@ -413,11 +429,17 @@ export class World {
     p.budget = Math.min(6, p.budget + this.law<number>('speed') * (1 - Math.max(0, this.law<number>('gravity') - 1) * 0.25));
     while (p.budget >= 1 && p.path.length) {
       const [nx, ny] = p.path[0];
-      if (dist(p, { x: nx, y: ny }) !== 1 || !this.canStep(p.x, p.y, nx, ny)) {
+      const wade = p.goal?.t === 'walk' && this.deadly(p.goal.x, p.goal.y);
+      if (dist(p, { x: nx, y: ny }) !== 1 || !this.canStep(p.x, p.y, nx, ny, wade)) {
         if (p.goal) this.repath(p); else p.path = [];
         return;
       }
       p.path.shift(); p.x = nx; p.y = ny; p.budget--;
+      if (this.deadly(nx, ny)) {
+        p.sink = SINK_TICKS; p.fire = 0; p.goal = null; p.path = [];
+        this.emit('sinking', { id: p.id, x: nx, y: ny });
+        return;
+      }
       if (++p.steps % 5 === 0) {
         this.fire('player.steps', { x: nx, y: ny, player: p }, 0);
       }
@@ -609,14 +631,14 @@ export class World {
         break;
       case 'burn_player':
         for (const q of people) {
-          if (q.fire || q.safe) continue;
+          if (q.fire || q.safe || q.sink) continue;
           q.fire = FIRE_TICKS; q.ice = 0;
           this.emit('fire', { id: q.id });
         }
         break;
       case 'freeze_player':
         for (const q of people) {
-          if (q.ice || q.fire || q.safe) continue;
+          if (q.ice || q.fire || q.safe || q.sink) continue;
           q.ice = ICE_TICKS;
           this.emit('frozen', { id: q.id });
         }
@@ -713,7 +735,7 @@ export class World {
   private tell(p: Player, text: string) { this.emit('tell', { to: p.id, text }); }
   private row = (n: GameNode): NodeRow => [n.id, n.kind, n.x, n.y, n.alive ? 1 : 0];
   private positions = () => this.online.map((p): Position =>
-    [p.id, p.x, p.y, (p.goal?.t === 'mine' && !p.path.length && !p.ice ? BUSY : 0) + (p.fire ? BURNING : 0) + (p.ice ? FROZEN : 0)]);
+    [p.id, p.x, p.y, (p.goal?.t === 'mine' && !p.path.length && !p.ice ? BUSY : 0) + (p.fire ? BURNING : 0) + (p.ice ? FROZEN : 0) + (p.sink ? SINKING : 0)]);
   private creatureRows = () => [...this.creatures.values()].map((c): [number, number, number] => [c.id, c.x, c.y]);
   private roster = (): Roster => [...this.players.values()].map(({ id, name, online, mined, deaths }) => ({ id, name, online, mined, deaths }));
   private lawView = (): LawView => ({
@@ -776,7 +798,7 @@ export class World {
     w.nodes.clear(); w.nodeAt.clear(); w.changedNodes.clear();
     for (const n of s.nodes) { w.nodes.set(n.id, { ...n }); w.nodeAt.set(at(n.x, n.y), w.nodes.get(n.id)!); }
     for (const p of s.players) {
-      w.players.set(p.id, { ...p, deaths: p.deaths ?? 0, online: false, goal: null, path: [], budget: 0, cooldown: 0, steps: 0, fire: 0, ice: 0, safe: 0 });
+      w.players.set(p.id, { ...p, deaths: p.deaths ?? 0, online: false, goal: null, path: [], budget: 0, cooldown: 0, steps: 0, fire: 0, ice: 0, safe: 0, sink: 0 });
     }
     w.lawsChanged();
     return w;

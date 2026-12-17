@@ -47,6 +47,12 @@ you die (aka reset)". *(All details below are my call.)*
   tally at zero. The bank is shared, so it is not touched.
 - Six seconds of mercy after dying, so no rule can trap someone in a loop.
 
+## Drowning (asked for on 2026-12-17)
+Asked for: players can walk into the water and die, unless rules allow walking
+on water. *(Details are my call.)* Walking in means clicking water: paths to
+land never cross it. About 1.5 seconds of sinking, then the usual death. Being
+put over water by others or by a law changing still washes you up alive.
+
 ## Naming players (asked for on 2026-12-17)
 Asked for: rules that target a player by name, which that player can undo by
 paying the Terminal. Only people in the game right now can be named.

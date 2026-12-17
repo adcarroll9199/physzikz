@@ -55,7 +55,7 @@ parameter properties, namespaces) aren't allowed.
 - **Messages.** On joining, the browser gets a full `welcome`. After that it
   gets a `delta` each tick with positions plus only what changed: rocks, bank,
   laws, players, and events like `say`, `wrote`, `fire` and `died`.
-- **Version handshake.** `PROTOCOL = 4` lives in `src/shared/world.ts`. The
+- **Version handshake.** `PROTOCOL = 5` lives in `src/shared/world.ts`. The
   server refuses browsers that send a different number, and they reload. Raise
   it (and this line) whenever messages or meanings change in a way an
   old browser would get wrong.
@@ -70,14 +70,14 @@ parameter properties, namespaces) aren't allowed.
 
 | File | What's in it |
 |---|---|
-| `src/shared/world.ts` | The whole game with no drawing or network: players, mining, laws, rules, fire and freezing, saving |
+| `src/shared/world.ts` | The whole game with no drawing or network: players, mining, laws, rules, fire, freezing and drowning, saving |
 | `src/shared/laws.ts` | Every law the Terminal lists, their options, prices and instability. Data, not code |
 | `src/shared/lawscript.ts` | The language players type: parsing, prices, suggestions, naming players |
 | `src/shared/map.ts` | Builds the island from a seed: village, mine ring, floating sky island, islet |
 | `src/shared/swears.ts` | What counts as swearing, for `player.swears` |
 | `src/server/index.ts` | The Cloudflare Worker: serves pages, one `WorldRoom` Durable Object per world |
 | `src/client/main.ts` | The browser app: join page, the game screen, chat, events, keyboard |
-| `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire and ice, camera |
+| `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire, ice and sinking, camera |
 | `src/client/terminal.ts` | The pop-up Terminal window: prompt, prices as you type, commands |
 | `src/client/lawlist.ts` | The Terminal's Laws tab: click-to-choose laws, written rules, pay to undo |
 | `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated |
@@ -91,7 +91,7 @@ parameter properties, namespaces) aren't allowed.
 | `package.json` | Scripts and dependencies |
 | `tsconfig.json` | TypeScript settings for browser and shared code |
 | `tsconfig.server.json` | TypeScript settings for the Worker |
-| `test/world.test.ts` | The game rules: mining, laws, rules, penalties, naming, saving |
+| `test/world.test.ts` | The game rules: mining, laws, rules, penalties, drowning, naming, saving |
 | `test/lawscript.test.ts` | The typed language: prices promised to players, mistakes, suggestions |
 | `test/playthrough.test.ts` | Simulated groups of 1 to 4 get from nothing to duplicating rocks |
 | `test/client.test.ts` | Pasted world links, and reconnecting a silent connection |
@@ -153,6 +153,12 @@ reasons are in `docs/superpowers/specs/2026-12-17-write-a-law-design.md`.
   own mined count at zero. The shared bank is never touched. After dying or
   thawing, players get 6 seconds when they can't be burned or frozen, so no
   rule can trap anyone.
+- **Deep water drowns** anyone who walks into it, unless `water.state = ice`
+  or `world.gravity = 0`. They sink for about 1.5 seconds and die the same way
+  as burning; a law that makes water safe in time rescues them. Only a walk
+  that ends in water may enter it, so no path to dry land crosses the sea.
+  Ending up over water for any other reason (a law changing, being swapped)
+  washes you up in the village alive instead.
 - **Rules that name someone** can be lifted for free only by their author.
   Anyone else pays the rule's price plus instability, from anywhere. If the
   named player leaves, the rule waits for them to come back.
