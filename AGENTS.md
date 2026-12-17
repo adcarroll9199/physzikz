@@ -87,8 +87,9 @@ parameter properties, namespaces) aren't allowed.
 | `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire, ice and sinking, camera |
 | `src/client/terminal.ts` | The pop-up Terminal window: prompt, prices as you type, commands |
 | `src/client/lawlist.ts` | The Terminal's Laws tab: click-to-choose laws, written rules, pay to undo |
-| `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated |
-| `src/client/room.ts` | Finds the world code in a pasted link |
+| `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated. Takes a path and version, so universes use it too |
+| `src/client/room.ts` | Finds the world code in a pasted link, and the universe code in a /u/ link |
+| `src/client/ascent/app.ts` | The Ascent in the browser: join page and the game screen |
 | `src/client/dom.ts` | `h()`, which makes page elements. Text always goes in as text, never HTML |
 | `src/client/style.css` | All styling |
 | `src/client/css.d.ts` | Lets TypeScript import CSS |
@@ -101,7 +102,7 @@ parameter properties, namespaces) aren't allowed.
 | `test/world.test.ts` | The game rules: mining, laws, rules, penalties, drowning, naming, saving |
 | `test/lawscript.test.ts` | The typed language: prices promised to players, mistakes, suggestions |
 | `test/playthrough.test.ts` | Simulated groups of 1 to 4 get from nothing to duplicating rocks |
-| `test/client.test.ts` | Pasted world links, and reconnecting a silent connection |
+| `test/client.test.ts` | Pasted world and universe links, reconnecting a silent connection, universe connections |
 | `test/ascent-space.test.ts` | The Ascent: universes from seeds, bounds, matter's worth |
 | `test/ascent-body.test.ts` | The Ascent: step costs, progress adding up and carrying over, checked looks |
 | `test/ascent-mind.test.ts` | The Ascent: reading prayers, stages, tastes, twists, checking decisions |
