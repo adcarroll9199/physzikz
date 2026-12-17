@@ -10,6 +10,14 @@ code the world runs on.
 
 Open http://localhost:8787 and make a world.
 
+## The Ascent (new, and early)
+
+A second game lives in the same place. Press "Make a new universe" on the
+front page. You and up to three friends start as specks in a dark universe of
+gas clouds. Fly into clouds to gather matter, then press P to pray to the Mind
+at the centre: offer what you hold and say what you'd like to become. The Mind
+grows as it's fed, and changes your body in return, but never answers in words.
+
 ## Put it online
 
 You need a free Cloudflare account: https://dash.cloudflare.com/sign-up

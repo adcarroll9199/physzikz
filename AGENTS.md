@@ -92,6 +92,7 @@ parameter properties, namespaces) aren't allowed.
 | `src/client/ascent/app.ts` | The Ascent in the browser: join page and the game screen |
 | `src/client/ascent/scene.ts` | The Ascent's drawing: gas clouds, stars, the Mind, and creatures built from bodies and looks |
 | `src/client/ascent/controls.ts` | The Ascent's first-person flying: mouse look, W A S D, Space and Shift, predicted movement |
+| `src/client/ascent/prayer.ts` | The Ascent's prayer box: what you ask, what you offer, and what it's worth |
 | `src/client/dom.ts` | `h()`, which makes page elements. Text always goes in as text, never HTML |
 | `src/client/style.css` | All styling |
 | `src/client/css.d.ts` | Lets TypeScript import CSS |
@@ -164,7 +165,24 @@ clouds, gather matter, and pray to one shared Mind that grows and changes
 their bodies. The design is
 `docs/superpowers/specs/2026-12-17-ascent-design.md` and the build plan is
 `docs/superpowers/plans/2026-12-17-ascent-slice-1.md`. Its code lives in
-`src/shared/ascent/`. The island game is untouched by it.
+`src/shared/ascent/` and `src/client/ascent/`. Universes live at `/u/` plus
+10 lowercase letters or digits, connect on `/wsu/`, and have their own version
+number, `ASCENT_PROTOCOL` in `src/shared/ascent/universe.ts`. The island game
+is untouched by it apart from sharing the server's room code.
+
+Decisions the owner made for The Ascent (the reasons are in its design):
+
+- **The Mind is scripted for now.** `ScriptedMind` reads prayers by their
+  words. It sits behind the `Mind` interface so a real AI (Claude Opus 5.5) can
+  replace it later, with the API key kept as a Cloudflare secret, never in the
+  repo. Whatever a Mind decides is checked before it's used.
+- **Prayers change only the one praying.** Nobody can be harmed through a
+  prayer.
+- **No tribute is ever lost.** Offerings are destroyed, but their worth always
+  goes toward your body: asking for too much grants the closest step it can
+  buy, small offerings add up, and anything left over carries on.
+- **The Mind never answers in words.** It answers with what it grants, its
+  colour and signs.
 
 ## Decisions already made
 

@@ -3,10 +3,17 @@
 import { Connection } from '../net.ts';
 import { h } from '../dom.ts';
 import { ASCENT_PROTOCOL } from '../../shared/ascent/universe.ts';
-import type { ADelta, APos, AWelcome, BeingView, Vec } from '../../shared/ascent/universe.ts';
+import type { ADelta, APos, AWelcome, BeingView, MindView, Vec } from '../../shared/ascent/universe.ts';
+import type { GameEvent } from '../../shared/world.ts';
+import { MATTER, emptyHoldings } from '../../shared/ascent/matter.ts';
+import type { Holdings, Matter } from '../../shared/ascent/matter.ts';
+import { STAGES } from '../../shared/ascent/mind.ts';
+import { closeness } from '../../shared/ascent/space.ts';
+import { PrayerBox } from './prayer.ts';
 import { newBody, stats } from '../../shared/ascent/body.ts';
 import { SpaceScene } from './scene.ts';
 import { Flight } from './controls.ts';
+import { Vector3 } from 'three';
 
 const ui = () => document.getElementById('ui')!;
 const store = {
@@ -40,16 +47,55 @@ let scene: SpaceScene | null = null;
 function play(room: string, who: { name: string; code?: string }) {
   const game = document.getElementById('game')!;
   const status = h('p', { class: 'status', role: 'status', hidden: true });
-  const hint = h('p', { class: 'hint' }, 'Click to look around. W A S D to move, Space to rise, Shift to sink. Esc lets go of the mouse.');
-  const hud = h('div', { class: 'ascent-hud' }, status, hint);
+  const hint = h('p', { class: 'hint' }, 'Click to look around. W A S D to move, Space to rise, Shift to sink. P to pray, Enter to talk.');
+  const holding = h('p', {}), mindLine = h('p', {}), bodyLine = h('p', { class: 'dim' });
+  const log = h('ul', { class: 'log', 'aria-live': 'polite' });
+  const chatBox = h('input', { maxlength: 120, placeholder: 'Press Enter to talk', 'aria-label': 'Say something' });
+  const prayButton = h('button', { class: 'primary pray-button', type: 'button' }, 'Pray');
+  const hud = h('div', { class: 'ascent-hud' }, status, hint,
+    h('div', { class: 'panel stats' }, holding, mindLine, bodyLine),
+    h('form', { class: 'chat', onsubmit: (e: Event) => {
+      e.preventDefault();
+      const text = chatBox.value.trim();
+      if (text) send({ t: 'say', text });
+      chatBox.value = ''; chatBox.blur();
+    } }, log, chatBox),
+    prayButton);
   ui().replaceChildren(hud);
 
-  let me = 0, beings: BeingView[] = [];
+  let me = 0, beings: BeingView[] = [], held: Holdings = emptyHoldings(), mind: MindView | null = null;
   let mine: Vec | null = null, server: Vec | null = null;
   let net: Connection<AWelcome, ADelta> | null = null;
   const send = (m: object) => net?.send(m as Record<string, unknown>);
   let flight: Flight | null = null;
-  const speed = () => stats(beings.find((b) => b.id === me)?.body ?? newBody()).speed;
+  const prayer = new PrayerBox(hud, send);
+  const myView = () => beings.find((b) => b.id === me);
+  const speed = () => stats(myView()?.body ?? newBody()).speed;
+  const nameOf = (id: number) => { const b = beings.find((q) => q.id === id); return b ? (b.looks.name || b.name) : 'Someone'; };
+  const say = (text: string, cls = '') => {
+    log.append(h('li', { class: cls }, text));
+    while (log.children.length > 6) log.firstChild!.remove();
+  };
+  const typing = (on: boolean) => { if (!flight) return; if (on) flight.pause(); else flight.enabled = true; };
+  prayer.onToggle = typing;
+  prayButton.addEventListener('click', () => prayer.open());
+  chatBox.addEventListener('focus', () => typing(true));
+  chatBox.addEventListener('blur', () => typing(false));
+  addEventListener('keydown', (e) => {
+    if (prayer.isOpen || document.activeElement === chatBox || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.code === 'KeyP') { e.preventDefault(); prayer.open(); }
+    if (e.key === 'Enter') { e.preventDefault(); chatBox.focus(); }
+  });
+
+  const drawHud = () => {
+    const me_ = myView();
+    if (!me_) return;
+    const s = stats(me_.body), total = MATTER.reduce((a, m) => a + held[m], 0);
+    holding.textContent = `Holding ${total} of ${s.hold}` + (total ? `: ${MATTER.filter((m) => held[m]).map((m) => `${held[m]} ${m}`).join(', ')}` : '');
+    if (mind) mindLine.textContent = `The Mind is ${STAGES[mind.stage - 1].toLowerCase()}`;
+    bodyLine.textContent = `${s.cells === 1 ? 'One cell' : `${s.cells} cells`} · speed ${s.speed.toFixed(2)} · reach ${s.pullReach}`;
+    prayer.setHeld(held);
+  };
 
   const onPositions = (p: APos[]) => {
     scene!.setPositions(p, me);
@@ -58,18 +104,35 @@ function play(room: string, who: { name: string; code?: string }) {
     server = [own[1], own[2], own[3]];
     // Far off means something happened we didn't predict: jump to where the server says.
     if (!mine || Math.hypot(mine[0] - server[0], mine[1] - server[1], mine[2] - server[2]) > 3) mine = [...server];
+    prayer.setCloseness(closeness(...server));
+  };
+
+  const onEvent = (e: GameEvent) => {
+    if (e.e === 'held' && e.to === me) { held = e.held as Holdings; drawHud(); }
+    else if (e.e === 'tell' && e.to === me) { prayer.isOpen ? prayer.tell(String(e.text)) : say(String(e.text), 'dim'); }
+    else if (e.e === 'say') say(`${nameOf(e.id as number)}: ${String(e.text)}`);
+    else if (e.e === 'joined') say(`${nameOf(e.id as number)} is here`, 'dim');
+    else if (e.e === 'left') say(`${nameOf(e.id as number)} drifted away`, 'dim');
+    else if (e.e === 'prayed') {
+      // Your own offering starts just in front of your eyes, so you see it leave.
+      const from = e.id === me ? scene!.camera.localToWorld(new Vector3(0, -0.4, -2)) : scene!.positionOf(e.id as number);
+      if (from) scene!.stream(from);
+    } else if (e.e === 'granted' && e.id === me) scene!.pulse('#fff2c4');
+    else if (e.e === 'stage') scene!.pulse('#bcd6ff');
+    else if (e.e === 'sign') scene!.flare(e.matter as Matter);
   };
 
   net = new Connection<AWelcome, ADelta>(room, who, {
     welcome(m) {
       store.set(`universe:${room}`, { name: who.name, code: m.code });
-      me = m.you; beings = m.beings; mine = null;
+      me = m.you; beings = m.beings; held = m.held; mind = m.mind; mine = null;
       game.hidden = false;
       scene ??= new SpaceScene(game, m.seed);
       flight ??= new Flight(scene.canvas, send);
       scene.setClouds(m.clouds); scene.setMind(m.mind); scene.setBeings(beings, me);
-      scene.senseRange = stats(beings.find((b) => b.id === me)!.body).sense;
+      scene.senseRange = stats(myView()!.body).sense;
       onPositions(m.p);
+      drawHud();
       scene.onFrame = (dt) => {
         if (!mine || !flight) return;
         flight.update(performance.now());
@@ -82,13 +145,15 @@ function play(room: string, who: { name: string; code?: string }) {
     update(d) {
       if (!scene) return;
       if (d.c) scene.setClouds(d.c);
-      if (d.mind) scene.setMind(d.mind);
+      if (d.mind) { mind = d.mind; scene.setMind(d.mind); }
       if (d.b) {
         beings = d.b; scene.setBeings(beings, me);
-        const mineView = beings.find((b) => b.id === me);
-        if (mineView) scene.senseRange = stats(mineView.body).sense;
+        const v = myView();
+        if (v) scene.senseRange = stats(v.body).sense;
       }
       onPositions(d.p);
+      for (const e of d.e ?? []) onEvent(e);
+      if (d.b || d.mind) drawHud();
     },
     outdated() { location.reload(); },
     refused(error) { game.hidden = true; joinPage(room, error, who.name, /code/.test(error)); },
