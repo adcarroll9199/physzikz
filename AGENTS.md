@@ -30,6 +30,7 @@ the world glitchier.
 | `npm test` | Every automated test (takes a minute or two) |
 | `npm run typecheck` | TypeScript, for the browser code and the server separately |
 | `npm run test:live` | Four real players against a running `npm run dev` |
+| `npm run test:live:ascent` | Four real players in a universe of The Ascent, against a running `npm run dev` |
 | `npm run check:context` | Checks this file and the changelog against the code |
 | `npm run deploy` | Owner only. Refuses unless your copy matches `main` on GitHub. |
 
@@ -75,13 +76,23 @@ parameter properties, namespaces) aren't allowed.
 | `src/shared/lawscript.ts` | The language players type: parsing, prices, suggestions, naming players |
 | `src/shared/map.ts` | Builds the island from a seed: village, mine ring, floating sky island, islet |
 | `src/shared/swears.ts` | What counts as swearing, for `player.swears` |
-| `src/server/index.ts` | The Cloudflare Worker: serves pages, one `WorldRoom` Durable Object per world |
+| `src/shared/ascent/matter.ts` | The Ascent: the kinds of matter, their energy and colours |
+| `src/shared/ascent/space.ts` | The Ascent: builds a universe of gas clouds from a seed, and its bounds |
+| `src/shared/ascent/body.ts` | The Ascent: body steps (directions), what they cost and do, looks, and progress that never loses an offering |
+| `src/shared/ascent/mind.ts` | The Ascent: the `Mind` interface, its stages and tastes, and `ScriptedMind`, which reads prayers by their words. A real AI can replace it later |
+| `src/shared/ascent/universe.ts` | The Ascent's whole game with no drawing or network: beings, flying, gathering, prayers, saving. Has its own `ASCENT_PROTOCOL` |
+| `src/server/index.ts` | The Cloudflare Worker: routes `/ws/…` to a `WorldRoom` and `/wsu/…` to a `UniverseRoom` (The Ascent), one Durable Object each |
+| `src/server/room.ts` | The live room both games share: connections, the clock, private events, saving |
 | `src/client/main.ts` | The browser app: join page, the game screen, chat, events, keyboard |
 | `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire, ice and sinking, camera |
 | `src/client/terminal.ts` | The pop-up Terminal window: prompt, prices as you type, commands |
 | `src/client/lawlist.ts` | The Terminal's Laws tab: click-to-choose laws, written rules, pay to undo |
-| `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated |
-| `src/client/room.ts` | Finds the world code in a pasted link |
+| `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated. Takes a path and version, so universes use it too |
+| `src/client/room.ts` | Finds the world code in a pasted link, and the universe code in a /u/ link |
+| `src/client/ascent/app.ts` | The Ascent in the browser: join page and the game screen |
+| `src/client/ascent/scene.ts` | The Ascent's drawing: gas clouds, stars, the Mind, and creatures built from bodies and looks |
+| `src/client/ascent/controls.ts` | The Ascent's first-person flying: mouse look, W A S D, Space and Shift, predicted movement |
+| `src/client/ascent/prayer.ts` | The Ascent's prayer box: what you ask, what you offer, and what it's worth |
 | `src/client/dom.ts` | `h()`, which makes page elements. Text always goes in as text, never HTML |
 | `src/client/style.css` | All styling |
 | `src/client/css.d.ts` | Lets TypeScript import CSS |
@@ -94,13 +105,21 @@ parameter properties, namespaces) aren't allowed.
 | `test/world.test.ts` | The game rules: mining, laws, rules, penalties, drowning, naming, saving |
 | `test/lawscript.test.ts` | The typed language: prices promised to players, mistakes, suggestions |
 | `test/playthrough.test.ts` | Simulated groups of 1 to 4 get from nothing to duplicating rocks |
-| `test/client.test.ts` | Pasted world links, and reconnecting a silent connection |
+| `test/client.test.ts` | Pasted world and universe links, reconnecting a silent connection, universe connections |
+| `test/ascent-space.test.ts` | The Ascent: universes from seeds, bounds, matter's worth |
+| `test/ascent-body.test.ts` | The Ascent: step costs, progress adding up and carrying over, checked looks |
+| `test/ascent-mind.test.ts` | The Ascent: reading prayers, stages, tastes, twists, checking decisions |
+| `test/ascent-universe.test.ts` | The Ascent: joining, flying, staying inside, gathering, clouds refilling, messages |
+| `test/ascent-prayer.test.ts` | The Ascent: offerings taken and never lost, closeness, refusals, slow or failing Minds, stages, signs, twists |
+| `test/ascent-save.test.ts` | The Ascent: saving and loading (prayers on their way included), tampered saves, hostile messages |
+| `test/ascent-playthrough.test.ts` | The Ascent: simulated groups of 1 to 4 gather, pray, grow and wake the Mind |
 | `test/seeds.ts` | Checks that islands are playable. Used by the four files below |
 | `test/seeds-1.test.ts` | Islands from seeds 1 to 50 (split up so they run in parallel) |
 | `test/seeds-2.test.ts` | The next batch of seeds |
 | `test/seeds-3.test.ts` | The next batch of seeds |
 | `test/seeds-4.test.ts` | The next batch of seeds |
 | `test/live.ts` | Four real connections to a running server: `npm run test:live` |
+| `test/live-ascent.ts` | Four real connections to a universe: `npm run test:live:ascent` |
 | `scripts/check-context.ts` | The check described at the end of this file |
 | `scripts/check-release.ts` | Runs before `npm run deploy`: clean copy, on `main`, pushed |
 | `scripts/install-hooks.mjs` | Turns on `.githooks/` when you run `npm install` |
@@ -137,6 +156,33 @@ asked for. Everything is defined in `src/shared/lawscript.ts`.
   optional unless the name is also a word of the language.
 - **Terminal commands** (not laws): `help`, `laws`, `rules`, `undo <law>`,
   `erase <n>`, `pay <n>`, `clear`.
+
+## The Ascent (new game, being built)
+
+A second game in the same Worker, built in slices on the branch
+`ascent-slice-1`: friends start as formless specks in a universe of gas
+clouds, gather matter, and pray to one shared Mind that grows and changes
+their bodies. The design is
+`docs/superpowers/specs/2026-12-17-ascent-design.md` and the build plan is
+`docs/superpowers/plans/2026-12-17-ascent-slice-1.md`. Its code lives in
+`src/shared/ascent/` and `src/client/ascent/`. Universes live at `/u/` plus
+10 lowercase letters or digits, connect on `/wsu/`, and have their own version
+number, `ASCENT_PROTOCOL` in `src/shared/ascent/universe.ts`. The island game
+is untouched by it apart from sharing the server's room code.
+
+Decisions the owner made for The Ascent (the reasons are in its design):
+
+- **The Mind is scripted for now.** `ScriptedMind` reads prayers by their
+  words. It sits behind the `Mind` interface so a real AI (Claude Opus 5.5) can
+  replace it later, with the API key kept as a Cloudflare secret, never in the
+  repo. Whatever a Mind decides is checked before it's used.
+- **Prayers change only the one praying.** Nobody can be harmed through a
+  prayer.
+- **No tribute is ever lost.** Offerings are destroyed, but their worth always
+  goes toward your body: asking for too much grants the closest step it can
+  buy, small offerings add up, and anything left over carries on.
+- **The Mind never answers in words.** It answers with what it grants, its
+  colour and signs.
 
 ## Decisions already made
 

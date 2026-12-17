@@ -115,3 +115,25 @@ h1, h2, b { font-weight: 500; }
   .tools { left: 8px; right: 8px; } .tools button { flex: 1; text-align: center; padding: 11px 6px; } .hint { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .glitch { animation: none !important; } .hint.nudge { animation: none; } }
+
+/* The Ascent */
+.ascent-hud { position: fixed; inset: 0; pointer-events: none; }
+.ascent-hud > * { pointer-events: auto; }
+.ascent-hud .hint { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); color: var(--dim); font-size: 13px; text-align: center; pointer-events: none; }
+.ascent-hud .status { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(20, 14, 32, 0.85); padding: 8px 14px; border-radius: 4px; }
+.ascent-hud::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: rgba(246, 236, 223, 0.6); }
+.ascent-hud .stats { position: absolute; top: 14px; left: 14px; display: grid; gap: 2px; font-size: 13px; background: rgba(20, 14, 32, 0.7); padding: 10px 12px; border-radius: 4px; max-width: min(360px, calc(100vw - 28px)); }
+.ascent-hud .dim { color: var(--dim); }
+.ascent-hud .log { list-style: none; display: grid; gap: 2px; margin-bottom: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.ascent-hud .pray-button { position: absolute; right: 14px; bottom: 14px; }
+.prayer { position: absolute; right: 14px; bottom: 64px; width: min(380px, calc(100vw - 28px)); display: grid; gap: 8px; background: rgba(20, 14, 32, 0.95); border: 1px solid var(--edge); border-radius: 6px; padding: 14px; }
+.prayer textarea { width: 100%; resize: vertical; background: var(--raised); border: 1px solid var(--edge); border-radius: 4px; padding: 8px 10px; font: inherit; color: var(--text); }
+.prayer .offer-rows { display: grid; gap: 6px; }
+.prayer .offer-row { display: grid; grid-template-columns: 1fr 70px auto auto; gap: 8px; align-items: center; font-size: 14px; }
+.prayer .offer-row label { display: flex; align-items: center; gap: 6px; }
+.prayer .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.prayer input[type=number] { width: 100%; background: var(--raised); border: 1px solid var(--edge); border-radius: 4px; padding: 4px 6px; color: var(--text); }
+.prayer input[aria-invalid=true] { border-color: var(--bad); }
+.prayer .worth { color: var(--amber); font-size: 14px; } .prayer .status-line { color: var(--bad); font-size: 13px; min-height: 1em; }
+.prayer .row { display: flex; gap: 14px; align-items: center; }
+.prayer button:disabled { opacity: 0.5; cursor: not-allowed; }

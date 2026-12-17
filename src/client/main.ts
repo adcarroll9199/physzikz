@@ -10,7 +10,8 @@ import { lineText, oreChip } from './lawlist.ts';
 import { Terminal } from './terminal.ts';
 import { at, T } from '../shared/map.ts';
 import { h, colorOf, ORE_COLOR } from './dom.ts';
-import { roomFrom } from './room.ts';
+import { roomFrom, universeFrom } from './room.ts';
+import { startUniverse } from './ascent/app.ts';
 
 const ui = document.getElementById('ui')!;
 const game = document.getElementById('game')!;
@@ -29,6 +30,10 @@ function frontPage() {
     const id = [...crypto.getRandomValues(new Uint8Array(10))].map((b) => letters[b % 36]).join('');
     location.href = `/w/${id}`;
   };
+  const startUniverseHere = () => {
+    const id = [...crypto.getRandomValues(new Uint8Array(10))].map((b) => letters[b % 36]).join('');
+    location.href = `/u/${id}`;
+  };
   const mine = store.get<{ id: string; name: string; at: number }[]>('worlds', []);
   const link = h('input', { id: 'link', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Paste the link or world code' });
   const wrong = h('p', { class: 'error', role: 'alert', hidden: true }, "That isn't a world link. It should end in /w/ and ten letters or numbers.");
@@ -45,6 +50,9 @@ function frontPage() {
     h('form', { onsubmit: join }, h('label', { for: 'link' }, "Join a friend's world"), link, wrong, h('button', { class: 'primary' }, 'Join')),
     h('div', { class: 'start' }, h('p', {}, 'Only one of you needs to make a world. Everyone else joins it with the link.'),
       h('button', { class: 'link', onclick: start }, 'Make a new world')),
+    h('div', { class: 'start' }, h('h2', {}, 'New, and early: The Ascent'),
+      h('p', {}, 'Start as a speck in a dark universe with your friends. Gather matter, pray to the Mind, and grow.'),
+      h('button', { class: 'link', onclick: startUniverseHere }, 'Make a new universe')),
     mine.length > 0 && h('div', { class: 'worlds' }, h('h2', {}, 'Your worlds'),
       ...mine.slice(0, 6).map((w) => h('a', { href: `/w/${w.id}` }, `${w.name}'s world`, h('span', {}, new Date(w.at).toLocaleDateString())))),
   ));
@@ -366,8 +374,9 @@ function play(room: string, who: { name: string; code?: string }) {
   }
 }
 
-const room = roomFrom(location.pathname);
-if (!room) frontPage();
+const universe = universeFrom(location.pathname), room = roomFrom(location.pathname);
+if (universe && location.pathname.startsWith('/u/')) startUniverse(universe);
+else if (!room) frontPage();
 else {
   const saved = store.get<{ name: string; code: string } | null>(`world:${room}`, null);
   if (saved?.name) play(room, saved); else joinPage(room);
