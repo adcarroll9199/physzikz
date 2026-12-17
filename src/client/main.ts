@@ -101,10 +101,13 @@ function play(room: string, who: { name: string; code?: string }) {
   const tags = new Map<number, { el: HTMLElement; bubble: HTMLElement; until: number }>();
   const floats: { el: HTMLElement; x: number; y: number; t: number }[] = [];
 
-  const near = () => {
+  const away = () => {
     const b = s.bodies.get(me), t = s.map?.terminal;
-    return !!b && !!t && Math.max(Math.abs(b.x - t[0]), Math.abs(b.y - t[1])) <= 3;
+    return b && t ? Math.max(Math.abs(b.x - t[0]), Math.abs(b.y - t[1])) : Infinity;
   };
+  const near = () => away() <= 3;
+  /** The closest you've been to the Terminal since opening its window. */
+  let closest = Infinity;
   const walkToTerminal = () => { approaching = true; net.send({ t: 'walk', x: s.map.terminal[0], y: s.map.terminal[1] + 1 }); };
   const terminal = new Terminal({
     rewrite: (slot, to) => net.send({ t: 'rewrite', slot, to }),
@@ -117,7 +120,7 @@ function play(room: string, who: { name: string; code?: string }) {
   });
   const lawsButton = h('button', { onclick: () => showTerminal(!terminalOpen) }, 'Terminal');
   const showTerminal = (on: boolean) => {
-    terminalOpen = on; terminal.toggle(on);
+    terminalOpen = on; closest = away(); terminal.toggle(on);
     lawsButton.setAttribute('aria-pressed', String(on));
     document.body.classList.toggle('terminal-open', on);
   };
@@ -295,7 +298,10 @@ function play(room: string, who: { name: string; code?: string }) {
     clock.textContent = c < DAY / 2 ? 'day' : 'night';
     const here = near();
     terminal.update(law!, bank, here);
-    if (approaching && here) { approaching = false; showTerminal(true); }
+    if (approaching && here) { approaching = false; if (!terminalOpen) showTerminal(true); }
+    // Walking off closes the window. It can still be opened from afar, so what counts is getting further away.
+    closest = Math.min(closest, away());
+    if (terminalOpen && !approaching && away() > Math.max(3, closest) + 1) showTerminal(false);
   }
 
   let entered = false;
