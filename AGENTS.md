@@ -79,6 +79,7 @@ parameter properties, namespaces) aren't allowed.
 | `src/shared/ascent/space.ts` | The Ascent: builds a universe of gas clouds from a seed, and its bounds |
 | `src/shared/ascent/body.ts` | The Ascent: body steps (directions), what they cost and do, looks, and progress that never loses an offering |
 | `src/shared/ascent/mind.ts` | The Ascent: the `Mind` interface, its stages and tastes, and `ScriptedMind`, which reads prayers by their words. A real AI can replace it later |
+| `src/shared/ascent/universe.ts` | The Ascent's whole game with no drawing or network: beings, flying, gathering, prayers, saving. Has its own `ASCENT_PROTOCOL` |
 | `src/server/index.ts` | The Cloudflare Worker: serves pages, one `WorldRoom` Durable Object per world |
 | `src/client/main.ts` | The browser app: join page, the game screen, chat, events, keyboard |
 | `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire, ice and sinking, camera |
@@ -102,6 +103,7 @@ parameter properties, namespaces) aren't allowed.
 | `test/ascent-space.test.ts` | The Ascent: universes from seeds, bounds, matter's worth |
 | `test/ascent-body.test.ts` | The Ascent: step costs, progress adding up and carrying over, checked looks |
 | `test/ascent-mind.test.ts` | The Ascent: reading prayers, stages, tastes, twists, checking decisions |
+| `test/ascent-universe.test.ts` | The Ascent: joining, flying, staying inside, gathering, clouds refilling, messages |
 | `test/seeds.ts` | Checks that islands are playable. Used by the four files below |
 | `test/seeds-1.test.ts` | Islands from seeds 1 to 50 (split up so they run in parallel) |
 | `test/seeds-2.test.ts` | The next batch of seeds |
