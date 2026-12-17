@@ -6,7 +6,7 @@ import { generateSpace, spawnPoint, clampToSpace, closeness } from './space.ts';
 import type { Cloud } from './space.ts';
 import { MATTER, ENERGY, emptyHoldings, isMatter } from './matter.ts';
 import type { Holdings, Matter } from './matter.ts';
-import { DIRECTIONS, STEPS, newBody, newLooks, stats, stepCost, addProgress, cleanLooks } from './body.ts';
+import { DIRECTIONS, STEPS, newBody, newLooks, stats, stepCost, addProgress, cleanLooks, cleanName } from './body.ts';
 import type { Body, Looks, Progress } from './body.ts';
 import { ScriptedMind, newMindState, stageOf, favoured, mindHue, checkDecision } from './mind.ts';
 import type { Decision, Mind, MindRequest, MindState } from './mind.ts';
@@ -54,6 +54,13 @@ const nudge = (from: number, to: number, by: number) => {
   return Math.round((from + Math.sign(diff) * Math.min(by, Math.abs(diff)) + 360) % 360);
 };
 const sum = (h: Holdings) => MATTER.reduce((s, m) => s + h[m], 0);
+const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+/** A whole number within bounds, or the lowest bound. */
+const count = (v: unknown, lo = 0, hi = 1e9) => (Number.isInteger(v) ? Math.max(lo, Math.min(hi, v as number)) : lo);
+/** A non-negative number. */
+const amount = (v: unknown) => Math.max(0, num(v));
+const holdings = (v: any): Holdings => Object.fromEntries(MATTER.map((m) => [m, count(v?.[m])])) as Holdings;
 
 /** One tick of flying. Exported so browsers can predict their own movement. */
 export function moveStep(pos: Vec, dir: Vec, speed: number): Vec {
@@ -253,7 +260,7 @@ export class Universe {
     this.answerPrayers();
     this.signs();
     // Its mood settles back toward calm between offerings.
-    this.state.mood = Math.sign(this.state.mood) * Math.max(0, Math.abs(this.state.mood) - 0.01);
+    this.state.mood = Math.sign(this.state.mood) * Math.max(0, Math.abs(this.state.mood) - 0.01) || 0;
   }
 
   private gather(b: Being, rate: number, hold: number, reach: number) {
@@ -283,6 +290,65 @@ export class Universe {
       for (const m of MATTER) if (c.now[m] < c.start[m] && (!most || c.start[m] - c.now[m] > c.start[most] - c.now[most])) most = m;
       if (most) { c.now[most]++; this.changedClouds.add(c.id); }
     }
+  }
+
+  // ---- Saving -----------------------------------------------------------------
+
+  save() {
+    return {
+      v: 1 as const, game: 'ascent' as const, seed: this.seed, tick: this.tick, nextId: this.nextId,
+      clouds: this.clouds.map((c): [number, Holdings] => [c.id, { ...c.now }]),
+      mind: structuredClone(this.state),
+      pending: this.pending.map(({ id, request, due }) => ({ id, request, due })),
+      beings: [...this.beings.values()].map(({ id, name, code, x, y, z, held, body, looks, progress }) => ({ id, name, code, x, y, z, held, body, looks, progress })),
+    };
+  }
+
+  /** Loads any save this game ever wrote, and refuses to trust a damaged one. */
+  static load(raw: unknown, rng?: () => number, mind?: Mind): Universe {
+    const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
+    const u = new Universe(count(s.seed, 0, 2 ** 32), rng, mind);
+    u.tick = count(s.tick, 0, Number.MAX_SAFE_INTEGER);
+    for (const row of list(s.clouds)) {
+      const c = Array.isArray(row) ? u.clouds.find((q) => q.id === row[0]) : undefined;
+      if (c) for (const m of MATTER) c.now[m] = Math.min(c.start[m], count(row[1]?.[m]));
+    }
+    const ms = (s.mind ?? {}) as Record<string, any>;
+    u.state = {
+      fed: holdings(ms.fed), total: amount(ms.total),
+      asked: Object.fromEntries(DIRECTIONS.map((d) => [d, amount(ms.asked?.[d])])) as Body,
+      mood: Number.isFinite(ms.mood) ? Math.max(-1, Math.min(1, ms.mood)) : 0,
+      sign: isMatter(ms.sign) ? ms.sign : null, signUntil: count(ms.signUntil, 0, Number.MAX_SAFE_INTEGER),
+    };
+    for (const r of list(s.beings).slice(0, MAX_BEINGS)) {
+      if (!r || typeof r !== 'object' || !Number.isInteger(r.id) || u.beings.has(r.id)) continue;
+      const name = cleanName(r.name);
+      if (!name || typeof r.code !== 'string') continue;
+      const spot = clampToSpace(num(r.x), num(r.y), num(r.z));
+      u.beings.set(r.id, {
+        id: r.id, name, code: r.code, x: spot[0], y: spot[1], z: spot[2], yaw: 0, dir: [0, 0, 0],
+        held: holdings(r.held), looks: cleanLooks(r.looks, newLooks()),
+        body: Object.fromEntries(DIRECTIONS.map((d) => [d, count(r.body?.[d], 0, STEPS[d].max)])) as Body,
+        progress: Object.fromEntries(DIRECTIONS.filter((d) => amount(r.progress?.[d]) > 0).map((d) => [d, amount(r.progress[d])])),
+        online: false, cooldown: 0,
+      });
+    }
+    u.nextId = Math.max(count(s.nextId, 1, Number.MAX_SAFE_INTEGER), ...[...u.beings.keys()].map((id) => id + 1));
+    for (const p of list(s.pending)) {
+      const b = p && u.beings.get(p.id);
+      if (!b || u.pending.some((q) => q.id === b.id)) continue;
+      const r = (p.request ?? {}) as Record<string, any>, give = holdings(r.give);
+      const offered = Object.fromEntries(MATTER.filter((m) => give[m] > 0).map((m) => [m, give[m]])) as Partial<Holdings>;
+      u.pending.push({
+        id: b.id, due: count(p.due, 0, Number.MAX_SAFE_INTEGER),
+        request: {
+          text: typeof r.text === 'string' ? r.text.slice(0, MAX_PRAYER) : '', give: offered, value: amount(r.value),
+          body: { ...b.body }, looks: { ...b.looks }, state: structuredClone(u.state), roll: Math.min(0.999, amount(r.roll)),
+          menu: DIRECTIONS.filter((d) => b.body[d] < STEPS[d].max).map((d) => ({ direction: d, level: b.body[d] + 1, cost: stepCost(d, b.body[d] + 1) })),
+        },
+      });
+    }
+    return u;
   }
 
   // ---- Telling browsers -------------------------------------------------------

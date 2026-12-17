@@ -105,6 +105,8 @@ parameter properties, namespaces) aren't allowed.
 | `test/ascent-mind.test.ts` | The Ascent: reading prayers, stages, tastes, twists, checking decisions |
 | `test/ascent-universe.test.ts` | The Ascent: joining, flying, staying inside, gathering, clouds refilling, messages |
 | `test/ascent-prayer.test.ts` | The Ascent: offerings taken and never lost, closeness, refusals, slow or failing Minds, stages, signs, twists |
+| `test/ascent-save.test.ts` | The Ascent: saving and loading (prayers on their way included), tampered saves, hostile messages |
+| `test/ascent-playthrough.test.ts` | The Ascent: simulated groups of 1 to 4 gather, pray, grow and wake the Mind |
 | `test/seeds.ts` | Checks that islands are playable. Used by the four files below |
 | `test/seeds-1.test.ts` | Islands from seeds 1 to 50 (split up so they run in parallel) |
 | `test/seeds-2.test.ts` | The next batch of seeds |
