@@ -1,0 +1,207 @@
+# Physzikz: handoff for anyone working on the code
+
+This file tells any AI assistant (Claude, ChatGPT/Codex, Cursor, Copilot,
+Gemini…) or person what they need to know to change this game safely. Read it
+all before changing anything. `CLAUDE.md` just points here.
+
+**Keep it true.** If your change makes anything here wrong, fix this file in
+the same commit. Also add a line to `CHANGELOG.md`. A check enforces both: see
+"Keeping the context current" at the end.
+
+## What the game is
+
+A browser game for up to four friends on one small island. You mine ore and
+cut trees into one shared bank, then spend it at the in-game Terminal to
+rewrite the world's laws: gravity, time, what stone is, what happens when a
+rock breaks. Players can type their own laws in a small language. Drastic laws
+cost more, and every law adds instability, which makes everything pricier and
+the world glitchier.
+
+- Live: https://physzikz.bentphysikz.workers.dev (Cloudflare Workers, owner's account)
+- Repo: private GitHub repository `adcarroll9199/physzikz`, branch `main`
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm install` | First time. Also turns on this repo's git hooks. |
+| `npm run dev` | Builds and runs the game at http://localhost:8787 |
+| `npm run build` | Bundles the browser code into `public/` |
+| `npm test` | Every automated test (takes a minute or two) |
+| `npm run typecheck` | TypeScript, for the browser code and the server separately |
+| `npm run test:live` | Four real players against a running `npm run dev` |
+| `npm run check:context` | Checks this file and the changelog against the code |
+| `npm run deploy` | Owner only. Refuses unless your copy matches `main` on GitHub. |
+
+Before you call any change done, run `npm run typecheck`, `npm test` and
+`npm run check:context`, then try it in a browser with `npm run dev`.
+Open http://localhost:8787 and make a world. A world address is `/w/` plus 10
+lowercase letters or digits. To test with friends, open the same address in a
+second browser profile.
+
+Node 24 or newer runs the `.ts` files directly. That means imports use the
+`.ts` extension, and TypeScript features that need compiling (enums,
+parameter properties, namespaces) aren't allowed.
+
+## How it fits together
+
+- **The server decides everything.** Each world is one Cloudflare Durable
+  Object running a `World` (`src/shared/world.ts`). It steps every 300 ms and
+  saves its state to the Object's storage. Browsers only send intentions
+  ("walk here", "mine this", "write this law") and draw what comes back.
+- **Same code on both sides.** `src/shared/` runs on the server and in the
+  browser. The island is generated from a seed by `src/shared/map.ts` on both
+  sides, so only the seed travels over the network.
+- **Messages.** On joining, the browser gets a full `welcome`. After that it
+  gets a `delta` each tick with positions plus only what changed: rocks, bank,
+  laws, players, and events like `say`, `wrote`, `fire` and `died`.
+- **Version handshake.** `PROTOCOL = 4` lives in `src/shared/world.ts`. The
+  server refuses browsers that send a different number, and they reload. Raise
+  it (and this line) whenever messages or meanings change in a way an
+  old browser would get wrong.
+- **Saving.** `World.save()` / `World.load()` must keep loading every older
+  save. The save format has `v: 1` and `v: 2`, and written rules used to be
+  plain strings. Never break existing worlds.
+- **Limits.** 4 online per world, 24 characters per world, 400 rocks and
+  trees, 6 written rules, chains of 6 rules triggering rules, 40 actions per
+  tick.
+
+## Files
+
+| File | What's in it |
+|---|---|
+| `src/shared/world.ts` | The whole game with no drawing or network: players, mining, laws, rules, fire and freezing, saving |
+| `src/shared/laws.ts` | Every law the Terminal lists, their options, prices and instability. Data, not code |
+| `src/shared/lawscript.ts` | The language players type: parsing, prices, suggestions, naming players |
+| `src/shared/map.ts` | Builds the island from a seed: village, mine ring, floating sky island, islet |
+| `src/shared/swears.ts` | What counts as swearing, for `player.swears` |
+| `src/server/index.ts` | The Cloudflare Worker: serves pages, one `WorldRoom` Durable Object per world |
+| `src/client/main.ts` | The browser app: join page, the game screen, chat, events, keyboard |
+| `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire and ice, camera |
+| `src/client/terminal.ts` | The pop-up Terminal window: prompt, prices as you type, commands |
+| `src/client/lawlist.ts` | The Terminal's Laws tab: click-to-choose laws, written rules, pay to undo |
+| `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated |
+| `src/client/room.ts` | Finds the world code in a pasted link |
+| `src/client/dom.ts` | `h()`, which makes page elements. Text always goes in as text, never HTML |
+| `src/client/style.css` | All styling |
+| `src/client/css.d.ts` | Lets TypeScript import CSS |
+| `public/index.html` | The page shell. `npm run build` writes the bundled app and fonts beside it (not saved in git) |
+| `build.mjs` | The esbuild settings |
+| `wrangler.jsonc` | Cloudflare settings: Worker, Durable Object, static files |
+| `package.json` | Scripts and dependencies |
+| `tsconfig.json` | TypeScript settings for browser and shared code |
+| `tsconfig.server.json` | TypeScript settings for the Worker |
+| `test/world.test.ts` | The game rules: mining, laws, rules, penalties, naming, saving |
+| `test/lawscript.test.ts` | The typed language: prices promised to players, mistakes, suggestions |
+| `test/playthrough.test.ts` | Simulated groups of 1 to 4 get from nothing to duplicating rocks |
+| `test/client.test.ts` | Pasted world links, and reconnecting a silent connection |
+| `test/seeds.ts` | Checks that islands are playable. Used by the four files below |
+| `test/seeds-1.test.ts` | Islands from seeds 1 to 50 (split up so they run in parallel) |
+| `test/seeds-2.test.ts` | The next batch of seeds |
+| `test/seeds-3.test.ts` | The next batch of seeds |
+| `test/seeds-4.test.ts` | The next batch of seeds |
+| `test/live.ts` | Four real connections to a running server: `npm run test:live` |
+| `scripts/check-context.ts` | The check described at the end of this file |
+| `scripts/check-release.ts` | Runs before `npm run deploy`: clean copy, on `main`, pushed |
+| `scripts/install-hooks.mjs` | Turns on `.githooks/` when you run `npm install` |
+| `.githooks/commit-msg` | Runs the context check on every commit |
+| `.github/workflows/check.yml` | On GitHub: typecheck, tests and context check for every push and pull request |
+| `CHANGELOG.md` | What changed, newest first |
+| `docs/superpowers/specs/2026-12-17-physzikz-design.md` | The original design |
+| `docs/superpowers/specs/2026-12-17-write-a-law-design.md` | Typed laws, penalties and naming players: the decisions and why |
+| `docs/superpowers/plans/2026-12-17-physzikz.md` | The first build plan (history) |
+| `.claude/launch.json` | Lets the Claude desktop app start `npm run dev` |
+
+## The law language
+
+Players type at the Terminal. Only these words exist, so nothing else can be
+asked for. Everything is defined in `src/shared/lawscript.ts`.
+
+- **Set a law:** `gravity = 0.45`. The laws are `world.gravity`, `time.speed`,
+  `player.speed`, `player.size`, `rock.hardness`, `rock.drops`, `sky.suns`,
+  `tree.grows`, `stone.solid` and `water.state`. Short names like `gravity`
+  work too.
+- **Write a rule:** `when <trigger> [at night|day] [chance N%] do <action> [and <action>]`,
+  or `every 5–600 seconds do …`.
+- **Triggers:** `rock.mined`, `tree.cut`, `copper.mined`, `iron.mined`,
+  `crystal.mined`, `voidstone.mined`, `glitch.caught`, `player.steps`,
+  `player.touches`, `player.speaks`, `player.swears`, `player.says` (plus a
+  word), `sun.sets`, `sun.rises`.
+- **Actions:** `grow`, `launch`, `send` … `home`, `burn`, `freeze`, `gather`,
+  `swap`, `explode`, `rewind`, `rain`, `duplicate`, `transmute`, `spawn`.
+  Who they affect: `player` (whoever set it off), `others`, `everyone`, or a
+  named player.
+- **Naming players:** `burn @Bo`, or `when @Bo swears do …`. A named player
+  can be caught doing these: `speaks`, `swears`, `says`, `steps`, `touches`,
+  `mines`, `chops`. Only players online right now can be named. The `@` is
+  optional unless the name is also a word of the language.
+- **Terminal commands** (not laws): `help`, `laws`, `rules`, `undo <law>`,
+  `erase <n>`, `pay <n>`, `clear`.
+
+## Decisions already made
+
+The owner settled these. Don't change them without asking the owner. The
+reasons are in `docs/superpowers/specs/2026-12-17-write-a-law-design.md`.
+
+- **Prices players were promised** are pinned by tests in
+  `test/lawscript.test.ts`: trees sideways 25 copper; gravity 0.3 = 40 iron;
+  gravity 0 = 150 iron, 60 crystal, 25 voidstone; `when tree.cut at night do
+  launch everyone` = 60 iron, 15 crystal; duplicate rock = 5 voidstone.
+- **Instability** adds its percentage to every price, up to double.
+- **One click mines one rock or tree.** No automatic mining of the next one.
+- **Dying** means burning for 3 seconds, then back to the village with your
+  own mined count at zero. The shared bank is never touched. After dying or
+  thawing, players get 6 seconds when they can't be burned or frozen, so no
+  rule can trap anyone.
+- **Rules that name someone** can be lifted for free only by their author.
+  Anyone else pays the rule's price plus instability, from anywhere. If the
+  named player leaves, the rule waits for them to come back.
+- **Erasing other rules and rolling back laws** is free, from anywhere.
+  Writing laws needs you to stand next to the Terminal.
+- **The Terminal window** can be opened from afar, and closes once you walk
+  further away from the Terminal.
+
+## Rules for changing the code
+
+- Keep the server in charge. Never trust anything a browser sends: check it in
+  `World.command`. `test/world.test.ts` has a test that sends hostile messages.
+- Text from players goes into the page as text (`h()` in `src/client/dom.ts`),
+  never as HTML.
+- To add a law, add it to `src/shared/laws.ts` and read it in `src/shared/world.ts` with
+  `this.law(key)`.
+- To add a word to the language, add it in `src/shared/lawscript.ts`, make it
+  do something in `World.act`, give it a price, test it, and list it above.
+- Changing `src/shared/map.ts` changes the ground in existing worlds. Run the
+  seed tests.
+- Write tests first for game rules, in the style of `test/world.test.ts`.
+- Write messages the player sees in plain, friendly English.
+- Don't put secrets, tokens or anyone's personal details in the repo.
+- Only the owner deploys. Changes reach the live game when the owner merges
+  them into `main` and runs `npm run deploy`.
+
+## Keeping the context current
+
+This file, `CHANGELOG.md` and the code must agree at every commit, so anyone
+who checks out the repo gets context that matches the code they have.
+`scripts/check-context.ts` enforces this.
+
+1. **Every commit that changes code or settings must also change
+   `CHANGELOG.md`.** For a change with nothing to tell, such as a pure
+   refactor, add a line `Context-unchanged: <why>` to the commit message
+   instead. Docs-only commits are exempt.
+2. **This file must match the code.** Every file in the repo (apart from docs
+   and lock files) is listed under Files. Every path named here exists. Every
+   npm script is under Commands. `PROTOCOL` matches. Every law, trigger,
+   action and naming word is listed under The law language.
+
+It runs in three places:
+- On every commit, through `.githooks/commit-msg`. `npm install` turns that
+  hook on.
+- On GitHub, for every push and pull request (`.github/workflows/check.yml`),
+  along with typecheck and tests.
+- Before `npm run deploy`. The live game can only be deployed from a clean
+  copy of `main` that has been pushed to GitHub, so the live game always
+  matches GitHub.
+
+If the check fails, it says exactly what to update. Fix the docs; don't
+silence the check.

@@ -1,0 +1,27 @@
+# Changelog
+
+What changed, newest first. Every commit that changes code or settings adds a
+line here (see "Keeping the context current" in AGENTS.md). Write for the
+people playing: what's different for them, and anything a developer must know.
+
+## 2026-12-17
+
+- Handoff documents for anyone working on the code with their own AI assistant:
+  `AGENTS.md` (also read through `CLAUDE.md`) and this changelog, kept in step
+  with the code by `npm run check:context` on every commit, on GitHub, and
+  before every deploy. Deploying now requires a clean, pushed copy of `main`.
+- Rules can name players who are online: `burn @Bo`, `when @Bo swears do …`.
+  A named player pays the rule's price to undo it, from anywhere; its author
+  can still erase it for free. Freezing now leaves 6 seconds of mercy. PROTOCOL 4.
+- The Terminal window closes by itself when you walk away from the Terminal.
+- Penalties: `player.swears` and `player.says <word>` triggers, and `burn`
+  (catch fire, die, start over with your own tally at zero) and `freeze`
+  actions. PROTOCOL 3.
+- Players type their own laws in a pop-up Terminal window, with suggestions,
+  limits, and prices that rise with how drastic a law is and with instability.
+  Gravity can be switched off. PROTOCOL 2.
+- One click mines one rock or tree; no more automatic mining of the next one.
+- Harder to end up in separate worlds by accident: "Join a friend's world" box,
+  a notice when you're alone, reconnecting when a connection goes quiet.
+- First version: a four-player island with editable physics, hosted on
+  Cloudflare.

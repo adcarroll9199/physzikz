@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses commits whose context (AGENTS.md, CHANGELOG.md) is out of step with
+# the code. See "Keeping the context current" in AGENTS.md.
+exec node scripts/check-context.ts --commit "$1"

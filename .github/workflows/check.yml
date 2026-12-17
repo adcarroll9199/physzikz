@@ -1,0 +1,28 @@
+# Every push and pull request: the code must typecheck, pass its tests, and
+# come with up-to-date context (see "Keeping the context current" in AGENTS.md).
+name: check
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Context matches the code, and every commit updated it
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then BEFORE="$GITHUB_SHA~1"; fi
+          node scripts/check-context.ts --range "$BEFORE..$GITHUB_SHA"
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test

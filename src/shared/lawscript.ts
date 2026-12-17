@@ -108,6 +108,9 @@ function markNames(text: string, who: Person[]): string {
 }
 const named = (word: string | undefined, who: Person[]): Person | undefined => (word?.length === 1 ? who[word.charCodeAt(0) - FIRST] : undefined);
 
+/** Every word of the language, so AGENTS.md can be checked against it. */
+export const WORDS = { law: [...FULL.values()], trigger: Object.keys(TRIGGERS), action: Object.keys(VERBS), naming: Object.keys(DOES) };
+
 const IGNORED = new Set(['the', 'a', 'an', 'then']);
 const tokenize = (text: string) => text.toLowerCase().replace(/_/g, ' ').replace(/->/g, ' do ').replace(/=/g, ' = ')
   .replace(/[,;"\u201c\u201d]/g, ' ')

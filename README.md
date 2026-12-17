@@ -31,6 +31,18 @@ playing is disconnected for a moment and rejoins by itself.
 - Each character has a private code (under Invite) for playing on another device.
 - A world pauses and saves when the last person leaves.
 
+## Working on the code with an AI assistant
+
+Start with [AGENTS.md](AGENTS.md): how the game fits together, every file,
+the decisions already made, and the rules for changing it. Claude Code,
+ChatGPT's Codex, Cursor and similar tools read it automatically. If you use a
+chat app that can't see the repository, attach AGENTS.md, CHANGELOG.md and the
+files you want changed.
+
+Every change to the code must also update CHANGELOG.md, and AGENTS.md if it's
+now wrong. A check enforces this on every commit (after `npm install`), on
+GitHub, and before deploying.
+
 ## Changing the game
 
 | To change | Edit |

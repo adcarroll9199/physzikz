@@ -9,7 +9,10 @@
     "test": "node --test test/*.test.ts",
     "test:live": "node test/live.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
-    "deploy": "node build.mjs && wrangler deploy"
+    "deploy": "node build.mjs && wrangler deploy",
+    "check:context": "node scripts/check-context.ts",
+    "predeploy": "node scripts/check-release.ts",
+    "prepare": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
     "@fontsource/dm-mono": "^5.3.1",
