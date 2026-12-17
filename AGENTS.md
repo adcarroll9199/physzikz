@@ -30,6 +30,7 @@ the world glitchier.
 | `npm test` | Every automated test (takes a minute or two) |
 | `npm run typecheck` | TypeScript, for the browser code and the server separately |
 | `npm run test:live` | Four real players against a running `npm run dev` |
+| `npm run test:live:ascent` | Four real players in a universe of The Ascent, against a running `npm run dev` |
 | `npm run check:context` | Checks this file and the changelog against the code |
 | `npm run deploy` | Owner only. Refuses unless your copy matches `main` on GitHub. |
 
@@ -80,7 +81,8 @@ parameter properties, namespaces) aren't allowed.
 | `src/shared/ascent/body.ts` | The Ascent: body steps (directions), what they cost and do, looks, and progress that never loses an offering |
 | `src/shared/ascent/mind.ts` | The Ascent: the `Mind` interface, its stages and tastes, and `ScriptedMind`, which reads prayers by their words. A real AI can replace it later |
 | `src/shared/ascent/universe.ts` | The Ascent's whole game with no drawing or network: beings, flying, gathering, prayers, saving. Has its own `ASCENT_PROTOCOL` |
-| `src/server/index.ts` | The Cloudflare Worker: serves pages, one `WorldRoom` Durable Object per world |
+| `src/server/index.ts` | The Cloudflare Worker: routes `/ws/…` to a `WorldRoom` and `/wsu/…` to a `UniverseRoom` (The Ascent), one Durable Object each |
+| `src/server/room.ts` | The live room both games share: connections, the clock, private events, saving |
 | `src/client/main.ts` | The browser app: join page, the game screen, chat, events, keyboard |
 | `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire, ice and sinking, camera |
 | `src/client/terminal.ts` | The pop-up Terminal window: prompt, prices as you type, commands |
@@ -113,6 +115,7 @@ parameter properties, namespaces) aren't allowed.
 | `test/seeds-3.test.ts` | The next batch of seeds |
 | `test/seeds-4.test.ts` | The next batch of seeds |
 | `test/live.ts` | Four real connections to a running server: `npm run test:live` |
+| `test/live-ascent.ts` | Four real connections to a universe: `npm run test:live:ascent` |
 | `scripts/check-context.ts` | The check described at the end of this file |
 | `scripts/check-release.ts` | Runs before `npm run deploy`: clean copy, on `main`, pushed |
 | `scripts/install-hooks.mjs` | Turns on `.githooks/` when you run `npm install` |

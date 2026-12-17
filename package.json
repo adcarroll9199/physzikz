@@ -8,6 +8,7 @@
     "dev": "node build.mjs && wrangler dev --port 8787",
     "test": "node --test test/*.test.ts",
     "test:live": "node test/live.ts",
+    "test:live:ascent": "node test/live-ascent.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
     "deploy": "node build.mjs && wrangler deploy",
     "check:context": "node scripts/check-context.ts",
