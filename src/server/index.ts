@@ -1,7 +1,7 @@
 // The Cloudflare side: hands out the web pages, and runs one live room per world.
 
 import { DurableObject } from 'cloudflare:workers';
-import { World, TICK_MS } from '../shared/world.ts';
+import { World, PROTOCOL, TICK_MS } from '../shared/world.ts';
 import type { Player } from '../shared/world.ts';
 
 interface Env { WORLDS: DurableObjectNamespace<WorldRoom> }
@@ -58,6 +58,10 @@ export class WorldRoom extends DurableObject<Env> {
     if (seat.player) { this.world!.command(seat.player, m); return; }
     if (m.t !== 'join') return;
 
+    if (m.v !== PROTOCOL) {
+      this.send(ws, { t: 'refused', outdated: true, error: 'The game has been updated. Refresh this page to carry on.' });
+      return;
+    }
     this.world ??= new World(crypto.getRandomValues(new Uint32Array(1))[0]);
     const result = this.world.join(String(m.name ?? ''), typeof m.code === 'string' ? m.code : undefined);
     if (!result.ok) {

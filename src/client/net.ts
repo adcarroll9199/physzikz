@@ -1,9 +1,12 @@
+import { PROTOCOL } from '../shared/world.ts';
 import type { Delta, Welcome } from '../shared/world.ts';
 
 export interface Handlers {
   welcome(m: Welcome): void;
   update(m: Delta): void;
   refused(error: string): void;
+  /** The server is newer than this page. */
+  outdated(): void;
   status(text: string | null): void;
   ended(text: string): void;
 }
@@ -41,7 +44,7 @@ export class Connection {
     this.ws = ws;
     let refused = false;
     this.heard = Date.now();
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'join', ...this.who }));
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'join', v: PROTOCOL, ...this.who }));
     ws.onmessage = (e) => {
       if (this.ws !== ws) return;
       this.heard = Date.now();
@@ -50,7 +53,7 @@ export class Connection {
       else if (m.t === 'welcome') {
         this.tries = 0; this.joined = true; this.who.code = m.code;
         this.on.status(null); this.on.welcome(m);
-      } else if (m.t === 'refused') { refused = true; ws.close(); this.on.refused(m.error); }
+      } else if (m.t === 'refused') { refused = true; ws.close(); if (m.outdated) this.on.outdated(); else this.on.refused(m.error); }
     };
     ws.onclose = (e) => {
       if (refused || this.ws !== ws) return;

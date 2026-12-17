@@ -1,5 +1,6 @@
 // Four real connections against a running `npm run dev`. Run: npm run test:live
 import assert from 'node:assert/strict';
+import { PROTOCOL } from '../src/shared/world.ts';
 
 const host = process.argv[2] ?? 'localhost:8787';
 const letters = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -29,7 +30,7 @@ class Client {
   }
   async join(name: string, code?: string) {
     while (this.ws.readyState === 0) await new Promise((r) => setTimeout(r, 20));
-    this.send({ t: 'join', name, code });
+    this.send({ t: 'join', v: PROTOCOL, name, code });
     return this.until(`join ${name}`, (m) => m.t === 'welcome' || m.t === 'refused');
   }
 }

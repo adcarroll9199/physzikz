@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, TICK_MS } from '../src/shared/world.ts';
 import type { GameNode, Player } from '../src/shared/world.ts';
-import { SLOTS } from '../src/shared/laws.ts';
-import type { Cost, Ore } from '../src/shared/laws.ts';
+import { SLOTS, surcharge, weigh } from '../src/shared/laws.ts';
+import type { Cost, Ore, Value } from '../src/shared/laws.ts';
 import { seeded } from '../src/shared/map.ts';
 
 /** Plays with ordinary commands only, the way a group with a plan would. */
@@ -29,11 +29,10 @@ function play(seed: number, names: string[]) {
       tick();
     }
   };
-  const rewrite = (p: Player, slot: string, value: unknown) => {
-    const to = SLOTS.get(slot)!.options.findIndex((o) => o.value === value);
-    gather(SLOTS.get(slot)!.options[to].cost);
+  const rewrite = (p: Player, slot: string, value: Value) => {
+    gather(surcharge(weigh(SLOTS.get(slot)!, value).cost, w.instability));
     w.command(p, { t: 'home' });
-    w.command(p, { t: 'rewrite', slot, to });
+    w.command(p, { t: 'rewrite', slot, to: value });
     assert.equal(w.law(slot), value, `${slot} should be rewritten`);
     times[slot] = minutes();
     tick();

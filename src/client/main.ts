@@ -1,12 +1,13 @@
 import './style.css';
-import { ORES, SLOTS } from '../shared/laws.ts';
-import type { Ore } from '../shared/laws.ts';
+import { ORES } from '../shared/laws.ts';
+import type { Ore, Value } from '../shared/laws.ts';
 import { DAY } from '../shared/world.ts';
 import type { GameEvent, LawView, Roster } from '../shared/world.ts';
 import { Connection } from './net.ts';
 import { Scene } from './scene.ts';
 import type { Pick } from './scene.ts';
-import { Terminal, lineText, oreChip } from './terminal.ts';
+import { lineText, oreChip } from './lawlist.ts';
+import { Terminal } from './terminal.ts';
 import { h, colorOf, ORE_COLOR } from './dom.ts';
 import { roomFrom } from './room.ts';
 
@@ -108,14 +109,17 @@ function play(room: string, who: { name: string; code?: string }) {
   const terminal = new Terminal({
     rewrite: (slot, to) => net.send({ t: 'rewrite', slot, to }),
     rollback: (slot) => net.send({ t: 'rollback', slot }),
+    write: (text) => net.send({ t: 'write', text }),
+    erase: (text) => net.send({ t: 'erase', text }),
     walk: walkToTerminal,
-  }, () => showTerminal(false));
-  const lawsButton = h('button', { onclick: () => showTerminal(!terminalOpen) }, 'Laws');
+    close: () => showTerminal(false),
+    moved: (slide) => { s.slide = slide; },
+  });
+  const lawsButton = h('button', { onclick: () => showTerminal(!terminalOpen) }, 'Terminal');
   const showTerminal = (on: boolean) => {
     terminalOpen = on; terminal.toggle(on);
     lawsButton.setAttribute('aria-pressed', String(on));
     document.body.classList.toggle('terminal-open', on);
-    s.panel = on ? terminal.el.offsetWidth : 0;
   };
 
   ui.replaceChildren(labels, h('div', { class: 'glitch', 'aria-hidden': 'true' }),
@@ -177,7 +181,7 @@ function play(room: string, who: { name: string; code?: string }) {
   }
   function drawHint() {
     if (!law) return;
-    const v = (k: string) => SLOTS.get(k)!.options[law!.laws[k]].value;
+    const v = (k: string) => law!.laws[k];
     const mined = roster.find((r) => r.id === me)?.mined ?? 0;
     hint.textContent =
       mined === 0 ? 'Click the ground to walk. Click a rock or tree to mine it. Drag to look around.'
@@ -188,8 +192,8 @@ function play(room: string, who: { name: string; code?: string }) {
       : '';
   }
 
-  function showBanner(text: string, undo: boolean) {
-    banner.replaceChildren(h('span', {}, undo ? 'rolled back' : 'rewritten'), h('code', {}, text));
+  function showBanner(text: string, what: string) {
+    banner.replaceChildren(h('span', {}, what), h('code', {}, text));
     banner.classList.remove('on'); void banner.offsetWidth; banner.classList.add('on');
   }
   function bubble(id: number, text: string) {
@@ -216,17 +220,25 @@ function play(room: string, who: { name: string; code?: string }) {
       case 'law': {
         const text = lineText(e.slot as string, law!.laws);
         write(person(e.id), e.undo ? ' rolled back to ' : ' rewrote ', h('code', {}, text));
-        showBanner(text, !!e.undo);
+        showBanner(text, e.undo ? 'rolled back' : 'rewritten');
+        terminal.print(`${nameOf(e.id)}: ${text}`, 'done');
         break;
       }
-      case 'flicker': write(h('em', {}, 'The world stutters: '), h('code', {}, lineText(e.slot as string, { ...law!.laws, [e.slot as string]: e.to as number }))); break;
+      case 'wrote': case 'erased': {
+        const text = e.text as string, gone = e.e === 'erased';
+        write(person(e.id), gone ? ' erased ' : ' wrote ', h('code', {}, text));
+        showBanner(text, gone ? 'erased' : 'a new law');
+        terminal.print(`${nameOf(e.id)} ${gone ? 'erased' : 'wrote'}: ${text}`, 'done');
+        break;
+      }
+      case 'flicker': write(h('em', {}, 'The world stutters: '), h('code', {}, lineText(e.slot as string, { ...law!.laws, [e.slot as string]: e.to as Value }))); break;
       case 'joined': write(person(e.id), ' arrived.'); break;
       case 'left': write(person(e.id), ' left.'); break;
       case 'caught': write(person(e.id), ' caught a glitch and shook a shard out of it.'); break;
       case 'splash': write(person(e.id), ' lost the ground underfoot and washed up in the village.'); break;
       case 'eaten': s.burst(x, y, ORE_COLOR.glitch, 12); break;
       case 'rule': if (e.action === 'explode') s.burst(x, y, '#ffb547', 18); else if (e.action === 'transmute_rock' || e.action === 'rewind_rocks') s.burst(x, y, ORE_COLOR.voidstone, 10); break;
-      case 'tell': hint.textContent = e.text as string; hint.classList.remove('nudge'); void hint.offsetWidth; hint.classList.add('nudge'); break;
+      case 'tell': terminal.print(e.text as string, 'bad'); hint.textContent = e.text as string; hint.classList.remove('nudge'); void hint.offsetWidth; hint.classList.add('nudge'); break;
     }
   }
 
@@ -247,7 +259,7 @@ function play(room: string, who: { name: string; code?: string }) {
 
   s.onFrame = () => {
     needle.style.transform = `rotate(${s.heading.toFixed(2)}rad)`;
-    const now = performance.now(), size = SLOTS.get('size')!.options[law?.active.size ?? 1].value as number;
+    const now = performance.now(), size = s.law<number>('size');
     for (const [id, b] of s.bodies) {
       let t = tags.get(id);
       if (!t) {
@@ -301,6 +313,12 @@ function play(room: string, who: { name: string; code?: string }) {
       if (m.b) drawBank();
       m.e?.forEach(happen);
     },
+    outdated() {
+      // Reload once for the new version. If that didn't help, say so instead of looping.
+      const last = store.get<number>('reloaded', 0);
+      if (Date.now() - last < 30_000) { status.hidden = false; status.textContent = 'The game has been updated. Refresh this page in a minute.'; return; }
+      store.set('reloaded', Date.now()); location.reload();
+    },
     refused(error) { leave(); joinPage(room, error, who.name, /code/.test(error)); },
     status(text) { status.hidden = !text; status.textContent = text ?? ''; },
     ended(text) {
@@ -313,13 +331,13 @@ function play(room: string, who: { name: string; code?: string }) {
     if (menu.open || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape') { if (document.activeElement === say) say.blur(); else showTerminal(false); return; }
     if ((e.target as HTMLElement).closest('input,button')) return;
-    if (e.key === 't' || e.key === 'T') showTerminal(!terminalOpen);
+    if (e.key === 't' || e.key === 'T') { e.preventDefault(); showTerminal(!terminalOpen); }
     else if (e.key === 'Enter') { e.preventDefault(); say.focus(); }
   };
   addEventListener('keydown', keys);
   function leave() {
     removeEventListener('keydown', keys); game.hidden = true; s.onFrame = () => {};
-    document.body.classList.remove('terminal-open', 'unstable'); s.panel = 0;
+    document.body.classList.remove('terminal-open', 'unstable'); s.slide = 0;
   }
 }
 

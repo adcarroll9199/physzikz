@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World, MAX_NODES } from '../src/shared/world.ts';
 import { SLOTS, ORES, initialLaws, instability } from '../src/shared/laws.ts';
+import type { Value } from '../src/shared/laws.ts';
+import { MAX_RULES } from '../src/shared/lawscript.ts';
 import { seeded, at, T, SKY, MINE } from '../src/shared/map.ts';
 
 const make = (seed = 7) => new World(seed, seeded(99));
@@ -10,9 +12,8 @@ const join = (w: World, name: string, code?: string) => {
   if (!r.ok) throw new Error(r.error);
   return r.player;
 };
-const rich = (w: World) => { for (const o of ORES) w.bank[o] = 999; };
-const index = (slot: string, value: unknown) => SLOTS.get(slot)!.options.findIndex((o) => o.value === value);
-const set = (w: World, slot: string, value: unknown) => { w.laws[slot] = index(slot, value); w.lawsChanged(); };
+const rich = (w: World) => { for (const o of ORES) w.bank[o] = 5000; };
+const set = (w: World, slot: string, value: unknown) => { w.laws[slot] = value as Value; w.lawsChanged(); };
 const run = (w: World, n: number) => { for (let i = 0; i < n; i++) w.step(); };
 const node = (w: World, kind: string, near?: { x: number; y: number }) => [...w.nodes.values()]
   .find((n) => n.kind === kind && (!near || Math.hypot(n.x - near.x, n.y - near.y) < 6))!;
@@ -48,17 +49,17 @@ test('one click mines one rock or tree, then the player stops', () => {
 
 test('rewriting needs the Terminal and the ore, and is charged once', () => {
   const w = make(), a = join(w, 'Ada'), b = join(w, 'Bo');
-  const cmd = { t: 'rewrite', slot: 'gravity', to: index('gravity', 0.3) };
+  const cmd = { t: 'rewrite', slot: 'gravity', to: 0.3 };
   w.command(a, cmd);
   assert.equal(w.law('gravity'), 1, 'no ore');
   w.bank.iron = 45;
   w.command(a, cmd);
   w.command(b, cmd);
-  w.command(b, { t: 'rewrite', slot: 'stone', to: 1 });
+  w.command(b, { t: 'rewrite', slot: 'stone', to: false });
   assert.equal(w.law('gravity'), 0.3);
   assert.equal(w.bank.iron, 5);
   rich(w); a.x = 40; a.y = 30;
-  w.command(a, { t: 'rewrite', slot: 'time', to: 2 });
+  w.command(a, { t: 'rewrite', slot: 'time', to: 3 });
   assert.equal(w.law('time'), 1, 'too far from the Terminal');
   w.command(a, { t: 'rollback', slot: 'gravity' });
   assert.equal(w.law('gravity'), 1, 'rollback works from anywhere');
@@ -124,7 +125,7 @@ test('each rule action does what its line says', () => {
 test('instability drives glitches and falls when laws are rolled back', () => {
   const w = make(), p = join(w, 'Ada');
   assert.equal(instability(initialLaws()), 0);
-  for (const s of SLOTS.values()) w.laws[s.key] = s.options.length - 1;
+  for (const s of SLOTS.values()) w.laws[s.key] = s.options.at(-1)!.value;
   w.lawsChanged();
   assert.equal(w.instability, 100);
   run(w, 800);
@@ -158,7 +159,8 @@ test('hostile messages change nothing and throw nothing', () => {
   const laws = JSON.stringify(w.laws);
   for (const m of [null, 5, 'x', [], {}, { t: 'walk' }, { t: 'walk', x: NaN, y: 1e9 }, { t: 'walk', x: '1', y: {} },
     { t: 'use', id: -1 }, { t: 'use', id: '__proto__' }, { t: 'rewrite', slot: '__proto__', to: 0 },
-    { t: 'rewrite', slot: 'gravity', to: 99 }, { t: 'rewrite', slot: 'gravity', to: 1.5 },
+    { t: 'rewrite', slot: 'gravity', to: 99 }, { t: 'rewrite', slot: 'suns', to: 1.5 }, { t: 'rewrite', slot: 'gravity', to: '0.3' }, { t: 'rewrite', slot: 'gravity', to: NaN },
+    { t: 'write' }, { t: 'write', text: 9 }, { t: 'write', text: 'iron = 999' }, { t: 'write', text: 'gravity = -1' }, { t: 'erase', text: {} },
     { t: 'rollback', slot: 'constructor' }, { t: 'say', text: 5 }, { t: 'catch' }]) {
     assert.doesNotThrow(() => w.command(p, m));
     w.step();
@@ -168,7 +170,7 @@ test('hostile messages change nothing and throw nothing', () => {
 
 test('a world survives saving, and damaged saves fall back safely', () => {
   const w = make(), p = join(w, 'Ada');
-  rich(w); w.command(p, { t: 'rewrite', slot: 'gravity', to: 3 });
+  rich(w); w.command(p, { t: 'rewrite', slot: 'gravity', to: 0.3 });
   w.command(p, { t: 'use', id: node(w, 'iron').id });
   run(w, 50);
   const copy = World.load(JSON.parse(JSON.stringify(w.save())));
@@ -184,4 +186,107 @@ test('a world survives saving, and damaged saves fall back safely', () => {
   assert.equal(fixed.law('gravity'), 1);
   assert.equal(fixed.bank.glitch, 0);
   assert.doesNotThrow(() => run(fixed, 20));
+});
+
+test('written laws are charged, obeyed, limited and erased', () => {
+  const w = make(), p = join(w, 'Ada'), q = join(w, 'Bo');
+  const write = (text: string) => w.command(p, { t: 'write', text });
+  write('gravity = 0.45');
+  assert.equal(w.law('gravity'), 1, 'no ore, no law');
+  rich(w);
+  write('gravity = 0.45');
+  assert.equal(w.law('gravity'), 0.45);
+  assert.ok(w.bank.iron < 5000);
+  w.command(p, { t: 'rollback', slot: 'gravity' });
+  assert.equal(w.law('gravity'), 1);
+
+  write('when player.speaks do launch everyone');
+  write('when player.speaks do launch everyone');
+  assert.equal(w.written.length, 1, 'no duplicates');
+  const was = [p, q].map((o) => `${o.x},${o.y}`);
+  w.command(p, { t: 'say', text: 'up!' });
+  run(w, 3);
+  [p, q].forEach((o, i) => assert.notEqual(`${o.x},${o.y}`, was[i], 'everyone was thrown'));
+
+  w.command(p, { t: 'home' }); rich(w);
+  for (let i = 0; i < 10; i++) write(`every ${10 + i} seconds do grow tree`);
+  assert.equal(w.written.length, MAX_RULES);
+  const before = w.instability;
+  p.x = 44; p.y = 30;
+  w.command(p, { t: 'erase', text: 'when player.speaks do launch everyone' });
+  assert.equal(w.written.length, MAX_RULES - 1, 'erasing works from anywhere');
+  assert.ok(w.instability < before);
+  write('every 60 seconds do explode');
+  assert.equal(w.written.length, MAX_RULES - 1, 'writing needs the Terminal');
+});
+
+test('things summoned in the village appear at its edge', () => {
+  const w = make(), p = join(w, 'Ada');
+  rich(w);
+  w.command(p, { t: 'write', text: 'when player.speaks do grow 3 trees and spawn 2 glitches' });
+  const had = w.nodes.size;
+  w.command(p, { t: 'say', text: 'grow!' });
+  run(w, 2);
+  assert.equal(w.nodes.size, had + 3);
+  assert.equal(w.creatures.size, 2);
+  for (const n of [...w.nodes.values()].slice(-3)) assert.notEqual(w.map.type[at(n.x, n.y)], T.plaza);
+});
+
+test('conditions and timers are respected', () => {
+  const w = make(), p = join(w, 'Ada');
+  rich(w);
+  w.command(p, { t: 'write', text: 'when player.speaks at night do rain 5 ore' });
+  const total = () => ORES.reduce((s, o) => s + w.bank[o], 0);
+  let had = total();
+  w.clock = 10; w.command(p, { t: 'say', text: 'a' }); run(w, 2);
+  assert.equal(total(), had, 'nothing by day');
+  w.clock = 300; w.command(p, { t: 'say', text: 'b' }); run(w, 2);
+  assert.equal(total(), had + 5, 'rain at night');
+  w.written = []; w.lawsChanged();
+  w.command(p, { t: 'write', text: 'every 6 seconds do rain 1 ore' });
+  had = total(); run(w, 200);
+  assert.equal(total(), had + 10);
+});
+
+test('zero gravity: walk on the sea, and nobody drowns when it ends', () => {
+  const w = make(), p = join(w, 'Ada');
+  rich(w);
+  w.command(p, { t: 'write', text: 'gravity = 0' });
+  assert.equal(w.law('gravity'), 0);
+  w.command(p, { t: 'walk', x: 3, y: 3 });
+  run(w, 80);
+  assert.deepEqual([p.x, p.y], [3, 3]);
+  w.command(p, { t: 'rollback', slot: 'gravity' });
+  assert.notEqual(w.map.type[at(p.x, p.y)], T.water);
+});
+
+test('the wildest written rules stay within limits and survive saving', () => {
+  const w = make(), p = join(w, 'Ada'); join(w, 'Bo');
+  const rules = ['when rock.mined do explode 3 and duplicate 3 rocks', 'when tree.cut do explode 3 and grow 5 trees', 'every 5 seconds do explode 3 and rewind rocks',
+    'every 5 seconds do spawn 3 glitches and gather everyone', 'when player.steps do transmute rock and rain 10 ore', 'when player.speaks do send others home and swap players'];
+  for (const text of rules) { rich(w); w.command(p, { t: 'write', text }); }
+  assert.equal(w.written.length, 6);
+  rich(w); w.command(p, { t: 'write', text: 'time = 20' }); rich(w); w.command(p, { t: 'write', text: 'gravity = 0' });
+  const start = performance.now();
+  for (let i = 0; i < 2000; i++) {
+    if (i % 9 === 0) w.command(p, { t: 'say', text: 'x' });
+    if (i % 25 === 0) w.command(p, { t: 'walk', x: 20 + (i % 24), y: 30 });
+    w.step(); w.delta();
+    assert.ok(w.nodes.size <= MAX_NODES && w.actionsThisTick <= 40 && w.creatures.size <= 12);
+  }
+  assert.ok((performance.now() - start) / 2000 < 10, 'each tick is quick');
+  const copy = World.load(JSON.parse(JSON.stringify(w.save())));
+  assert.deepEqual(copy.written.map((r) => r.text), w.written.map((r) => r.text));
+  assert.equal(copy.instability, w.instability);
+});
+
+test('worlds saved by the first version keep their laws', () => {
+  const s = JSON.parse(JSON.stringify(make().save()));
+  s.v = 1; delete s.written;
+  s.laws = { gravity: 3, stone: 1, water: 0, 'r1.do': 4 }; s.history = { gravity: [1, 2] };
+  const w = World.load(s);
+  assert.equal(w.law('gravity'), 0.3);
+  assert.equal(w.law('stone'), false);
+  assert.equal(w.law('r1.do'), 'explode');
+  assert.deepEqual(w.history.gravity, [1, 0.5]);
 });

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SIZE, T, HUTS, WALL_HEIGHT, SKY, at, generateMap, inside } from '../shared/map.ts';
 import type { GameMap, NodeKind } from '../shared/map.ts';
-import { SLOTS } from '../shared/laws.ts';
+import { initialLaws } from '../shared/laws.ts';
 import type { LawState, Value } from '../shared/laws.ts';
 import { DAY, TICK_MS } from '../shared/world.ts';
 import type { NodeRow } from '../shared/world.ts';
@@ -67,12 +67,12 @@ const RUBBLE = merge(box(0.3, 0.12, 0.26, -0.12, 0.06, 0.05, '#6a5c6c', 0.4), bo
 export class Scene {
   readonly canvas: HTMLCanvasElement;
   map!: GameMap;
-  laws: LawState = {};
+  laws: LawState = initialLaws();
   chaos = 0;
   me = 0;
   clock = 0;
-  /** Width of the open Terminal, so the view can centre on what is left. */
-  panel = 0;
+  /** How far to slide the view sideways so the Terminal window doesn't cover you. */
+  slide = 0;
   private shift = 0;
   bodies = new Map<number, Body>();
   rocks = new Map<number, Rock>();
@@ -157,7 +157,7 @@ export class Scene {
     this.renderer.setAnimationLoop((t) => this.frame(t));
   }
 
-  law<V extends Value = Value>(slot: string): V { return SLOTS.get(slot)!.options[this.laws[slot] ?? SLOTS.get(slot)!.initial].value as V; }
+  law<V extends Value = Value>(slot: string): V { return this.laws[slot] as V; }
 
   // ---- Building the world -------------------------------------------------
 
@@ -299,7 +299,7 @@ export class Scene {
       const g = this.law<number>('gravity');
       m.from.copy(m.group.position); m.to.copy(to); m.t0 = now;
       m.ms = far > 4 ? 750 : ms;
-      m.arc = far > 4 ? 4 : Math.abs(to.y - m.from.y) > 0.2 ? 0.35 : g < 1 ? 0.12 / g : 0;
+      m.arc = far > 4 ? 4 : Math.abs(to.y - m.from.y) > 0.2 ? 0.35 : g < 1 && g > 0 ? Math.min(1.2, 0.12 / g) : 0;
     }
     m.x = x; m.y = y;
   }
@@ -484,6 +484,7 @@ export class Scene {
     };
     for (const b of this.bodies.values()) {
       const walking = glide(b);
+      if (gravity === 0) b.group.position.y += 0.55 + Math.sin(t * 0.0016 + b.x) * 0.16;
       let turn = b.face - b.group.rotation.y;
       turn = Math.atan2(Math.sin(turn), Math.cos(turn));
       b.group.rotation.y += turn * Math.min(1, dt * 12);
@@ -506,7 +507,7 @@ export class Scene {
       m.position.x += (r.x - m.position.x) * Math.min(1, dt * 5);
       m.position.z += (r.y - m.position.z) * Math.min(1, dt * 5);
       // In weak gravity loose rocks stop sitting properly on the ground.
-      const lift = gravity < 0.5 && r.alive && r.kind !== 'tree' ? (0.12 + Math.sin(t * 0.0015 + r.id) * 0.08) * (0.3 / gravity) ** 0.5 : 0;
+      const lift = gravity < 0.5 && r.alive && r.kind !== 'tree' ? (0.12 + Math.sin(t * 0.0015 + r.id) * 0.08) * (0.3 / Math.max(0.02, gravity)) ** 0.5 : 0;
       m.position.y = this.heightOf(r.x, r.y) + lift;
       r.shake = Math.max(0, r.shake - dt * 5);
       const flat = sideways && r.alive && r.kind === 'tree';
@@ -529,8 +530,7 @@ export class Scene {
       this.focus.y + Math.sin(this.pitch) * d,
       this.focus.z + Math.cos(this.yaw) * Math.cos(this.pitch) * d,
     );
-    const wanted = this.panel < innerWidth * 0.8 ? this.panel / 2 : 0;
-    if (Math.abs(wanted - this.shift) > 0.5) this.shift += (wanted - this.shift) * Math.min(1, dt * 10);
+    if (Math.abs(this.slide - this.shift) > 0.5) this.shift += (this.slide - this.shift) * Math.min(1, dt * 10);
     this.camera.setViewOffset(innerWidth, innerHeight, this.shift, 0, innerWidth, innerHeight);
     this.camera.lookAt(this.focus);
     this.light(dt, t);
@@ -563,7 +563,7 @@ export class Scene {
     this.sun2.position.copy(this.focus).add(new THREE.Vector3(-spot.x - 10, 22, -20)); this.sun2.target.position.copy(this.focus);
     this.sun.intensity = 0.5 + d * 2.1;
     this.sun.color.set('#8fa6ff').lerp(new THREE.Color('#ffe2b0'), d);
-    this.sun2.intensity = Math.max(0, suns - 1) * 0.6 * d;
+    this.sun2.intensity = Math.min(2, Math.max(0, suns - 1)) * 0.6 * d;
     this.sky.intensity = 0.75 + d * 0.75;
     const air = new THREE.Color('#2a2550').lerp(new THREE.Color(suns >= 3 ? '#ffc79a' : '#9fd0cf'), d);
     if (this.chaos > 60 && !this.calm) air.offsetHSL(Math.sin(t * 0.0006) * 0.12 * (this.chaos / 100), 0, 0);

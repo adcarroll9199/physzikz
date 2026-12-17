@@ -1,99 +1,179 @@
-import { LAWS, ORES, SLOTS, canAfford } from '../shared/laws.ts';
-import type { Cost, Ore, Slot, Value } from '../shared/laws.ts';
+// The pop-up Terminal: a small window you can drag, with a prompt for writing
+// laws and a tab listing the ones in force.
+
+import { ORES, canAfford, surcharge } from '../shared/laws.ts';
+import type { Ore } from '../shared/laws.ts';
+import { MAX_RULES, MAX_TEXT, lawNamed, parse, quote, suggest } from '../shared/lawscript.ts';
 import type { LawView } from '../shared/world.ts';
-import { h, ORE_COLOR } from './dom.ts';
+import { LawList, costChips } from './lawlist.ts';
+import type { LawActions } from './lawlist.ts';
+import { h } from './dom.ts';
 
-export const show = (v: Value) => (typeof v === 'number' && Number.isInteger(v) ? v.toFixed(1) : String(v));
-const showIn = (slot: Slot, v: Value) => (['suns', 'yield', 'hardness'].includes(slot.key) ? String(v) : show(v));
+interface Actions extends LawActions { write(text: string): void; close(): void; moved(slide: number): void }
 
-/** A law as one line of text, for chat and banners. */
-export function lineText(slotKey: string, laws: Record<string, number>) {
-  const law = LAWS.find((l) => l.line.some((p) => typeof p !== 'string' && p.key === slotKey))!;
-  return law.line.map((p) => (typeof p === 'string' ? p : showIn(p, p.options[laws[p.key]].value))).join('');
-}
-
-export const oreChip = (ore: Ore, n: number, short = false) =>
-  h('span', { class: `ore${short ? ' short' : ''}` }, h('i', { style: `background:${ORE_COLOR[ore]}` }), `${n} ${ore}`);
-
-const GROUPS = { constants: 'constants', matter: 'what things are', rules: 'what happens when' } as const;
+const HELP = `Change a law:   gravity = 0.45
+                trees = sideways
+Write a rule:   when rock.mined do explode
+                when tree.cut at night do launch everyone
+                every 30 seconds chance 50% do grow 3 trees
+Other words:    laws, rules, undo gravity, erase 1, clear
+Tab completes the first suggestion. Up brings back your last line.`;
 
 export class Terminal {
   readonly el: HTMLElement;
-  private body = h('div', { class: 'code' });
-  private note = h('div', { class: 'note' });
-  private open: string | null = null;
+  private list: LawList;
+  private out = h('div', { class: 'out', role: 'log', 'aria-label': 'Terminal output' });
+  private preview = h('div', { class: 'preview' });
+  private next = h('div', { class: 'next', 'aria-label': 'Suggestions' });
+  private input = h('input', { maxlength: MAX_TEXT, 'aria-label': 'Write a law', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+  private shell: HTMLElement;
+  private tabs: HTMLElement[];
+  private act: Actions;
   private view: LawView | null = null;
-  private bank: Record<Ore, number> | null = null;
+  private bank = Object.fromEntries(ORES.map((o) => [o, 0])) as Record<Ore, number>;
   private near = false;
-  private act: { rewrite(slot: string, to: number): void; rollback(slot: string): void; walk(): void };
+  private past: string[] = [];
+  private pastAt = 0;
+  private at: { x: number; y: number } | null = null;
 
-  constructor(act: Terminal['act'], close: () => void) {
+  constructor(act: Actions) {
     this.act = act;
-    this.el = h('section', { class: 'terminal', 'aria-label': 'Terminal', hidden: true },
-      h('header', {}, h('h2', {}, 'world.laws'), h('button', { class: 'x', 'aria-label': 'Close the Terminal', onclick: close }, '×')),
-      this.note, this.body);
+    this.list = new LawList(act);
+    this.shell = h('div', { class: 'shell' }, this.out, this.preview, this.next,
+      h('form', { class: 'prompt', onsubmit: (e: Event) => { e.preventDefault(); this.enter(); } }, h('span', { 'aria-hidden': 'true' }, '>'), this.input));
+    this.tabs = ['Write', 'Laws'].map((name, i) => h('button', { role: 'tab', 'aria-selected': String(i === 0), onclick: () => this.tab(i) }, name));
+    const bar = h('header', {}, h('h2', {}, 'world terminal'), ...this.tabs, h('button', { class: 'x', 'aria-label': 'Close the Terminal', onclick: act.close }, '×'));
+    this.el = h('section', { class: 'terminal', 'aria-label': 'Terminal', hidden: true }, bar, this.shell, this.list.el);
+
+    this.input.addEventListener('input', () => this.refresh());
+    this.input.addEventListener('keydown', (e) => this.key(e));
+    // Clicking anywhere in the window puts you back at the prompt, unless you're selecting text.
+    this.shell.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('button') && !getSelection()?.toString()) this.input.focus(); });
+    this.drag(bar);
+    addEventListener('resize', () => this.place());
+    new ResizeObserver(() => this.place()).observe(this.el);
+    this.print(`Type a law and press Enter, or type help.`, 'info');
   }
 
+  toggle(on: boolean) {
+    this.el.hidden = !on;
+    if (!on) { this.input.blur(); this.act.moved(0); return; }
+    this.place(); this.tab(0);
+  }
   update(view: LawView, bank: Record<Ore, number>, near: boolean) {
-    const same = this.view === view && this.near === near && this.bank && ORES.every((o) => this.bank![o] === bank[o]);
+    const same = this.view === view && this.near === near && ORES.every((o) => this.bank[o] === bank[o]);
     this.view = view; this.bank = { ...bank }; this.near = near;
-    if (!same && !this.el.hidden) this.render();
+    this.list.update(view, bank, near);
+    if (!same && !this.el.hidden) this.refresh();
   }
-  toggle(on: boolean) { this.el.hidden = !on; if (on) this.render(); }
+  print(text: string, kind: 'typed' | 'info' | 'bad' | 'done') {
+    this.out.append(h('p', { class: kind }, text));
+    while (this.out.childElementCount > 120) this.out.firstElementChild!.remove();
+    this.out.scrollTop = this.out.scrollHeight;
+  }
 
-  private render() {
-    if (!this.view) return;
-    // Keep keyboard focus on the same control when ore arrives mid-decision.
-    const focus = (document.activeElement as HTMLElement | null)?.dataset?.k;
-    this.note.replaceChildren(...(this.near
-      ? ['Pick an amber word to change it. Everyone feels it.']
-      : ['You can read the laws here, but rewriting them happens at the Terminal. ', h('button', { class: 'link', 'data-k': 'walk', onclick: this.act.walk }, 'Walk there')]));
-    const rows: Node[] = [];
-    let group = '', n = 0;
-    for (const law of LAWS) {
-      if (law.group !== group) { group = law.group; rows.push(h('p', { class: 'comment' }, `// ${GROUPS[law.group]}`)); }
-      const slots = law.line.filter((p): p is Slot => typeof p !== 'string');
-      const { laws, active, undo } = this.view;
-      const undoable = slots.filter((s) => undo.includes(s.key));
-      const edited = slots.some((s) => laws[s.key] !== s.initial);
-      rows.push(h('div', { class: `line${edited ? ' edited' : ''}` },
-        h('span', { class: 'num', 'aria-hidden': 'true' }, String(++n)),
-        h('span', { class: 'text' }, ...law.line.map((p) => {
-          if (typeof p === 'string') return p;
-          const glitching = active[p.key] !== laws[p.key];
-          return h('button', {
-            class: `slot${glitching ? ' glitching' : ''}`, 'data-k': p.key, 'aria-expanded': String(this.open === p.key),
-            onclick: () => { this.open = this.open === p.key ? null : p.key; this.render(); },
-          }, showIn(p, p.options[active[p.key]].value));
-        })),
-        undoable.length > 0 && h('button', {
-          class: 'undo', 'data-k': `undo-${law.id}`, title: 'Put back what was here before. Free.',
-          onclick: () => this.act.rollback((undoable.find((s) => s.key === this.open) ?? undoable.at(-1)!).key),
-        }, 'roll back')));
-      const open = slots.find((s) => s.key === this.open);
-      if (open) rows.push(this.options(open));
+  private tab(i: number) {
+    this.tabs.forEach((t, j) => t.setAttribute('aria-selected', String(i === j)));
+    this.shell.hidden = i !== 0; this.list.show(i === 1);
+    if (i === 0) { this.refresh(); this.input.focus({ preventScroll: true }); }
+  }
+
+  // ---- Typing -------------------------------------------------------------
+
+  /** Shows what the line so far would do and cost, and what could come next. */
+  private refresh() {
+    const text = this.input.value, words = suggest(text).slice(0, 14);
+    this.next.replaceChildren(...words.map((w) => h('button', { type: 'button', tabindex: -1, onclick: () => this.complete(w) }, w)));
+    if (!text.trim()) {
+      this.preview.replaceChildren(h('p', {}, this.near ? 'The price appears here as you type. Nothing is spent until you press Enter.' : 'You can try lines out here. To make them real, stand next to the Terminal. '),
+        !this.near ? h('button', { class: 'link', onclick: this.act.walk }, 'Walk there') : '');
+      return;
     }
-    this.body.replaceChildren(...rows);
-    if (focus) this.el.querySelector<HTMLElement>(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+    const law = parse(text);
+    const walk = !this.near && h('button', { class: 'link', onclick: this.act.walk }, 'Walk to the Terminal');
+    if (!law.ok) { this.preview.replaceChildren(h('p', {}, this.command(text, true) ? 'Press Enter.' : law.error)); return; }
+    const q = quote(law), chaos = this.view?.chaos ?? 0;
+    this.preview.replaceChildren(h('p', {}, q.note), h('p', { class: 'cost' }, ...costChips(surcharge(q.cost, chaos), this.bank),
+      q.chaos > 0 && h('em', {}, `+${q.chaos} instability`), chaos > 0 && Object.keys(q.cost).length > 0 && h('span', {}, `includes ${chaos}% for instability`), walk));
+  }
+  private complete(word: string) {
+    const v = this.input.value;
+    this.input.value = `${/\s$/.test(v) || !v ? v : v.replace(/\S+$/, '')}${word} `;
+    this.input.focus(); this.refresh();
+    this.input.scrollLeft = this.input.scrollWidth;
+  }
+  private key(e: KeyboardEvent) {
+    if (e.key === 'Tab' && !e.shiftKey) {
+      const first = suggest(this.input.value)[0];
+      if (this.input.value) { e.preventDefault(); if (first) this.complete(first); }
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      this.pastAt = Math.min(this.past.length, Math.max(0, this.pastAt + (e.key === 'ArrowUp' ? -1 : 1)));
+      this.input.value = this.past[this.pastAt] ?? '';
+      this.refresh();
+    }
+  }
+  private enter() {
+    const text = this.input.value.trim();
+    if (!text) return;
+    this.print(text, 'typed');
+    if (this.past.at(-1) !== text) this.past.push(text);
+    this.pastAt = this.past.length;
+    if (this.command(text)) { this.input.value = ''; this.refresh(); return; }
+    const law = parse(text);
+    if (!law.ok) { this.print(law.error, 'bad'); return; }
+    const cost = surcharge(quote(law).cost, this.view?.chaos ?? 0);
+    const short = ORES.filter((o) => (cost[o] ?? 0) > this.bank[o]).map((o) => `${cost[o]! - this.bank[o]} more ${o}`);
+    if (!this.near) { this.print('Stand next to the Terminal to make that real.', 'bad'); return; }
+    if (law.kind === 'rule' && (this.view?.written.length ?? 0) >= MAX_RULES) { this.print(`A world holds ${MAX_RULES} written rules. Type rules to see them, then erase one.`, 'bad'); return; }
+    if (short.length) { this.print(`You need ${short.join(', ')}.`, 'bad'); return; }
+    this.act.write(law.text);
+    this.input.value = ''; this.refresh();
+  }
+  /** Words for the Terminal itself. Returns whether it was one; with `peek`, does nothing else. */
+  private command(text: string, peek = false): boolean {
+    const [word, ...rest] = text.trim().toLowerCase().split(/\s+/), arg = rest.join(' '), written = this.view?.written ?? [];
+    const run = (f: () => void) => { if (!peek) f(); return true; };
+    switch (word) {
+      case 'help': return run(() => this.print(HELP, 'info'));
+      case 'clear': return run(() => this.out.replaceChildren());
+      case 'laws': return run(() => this.tab(1));
+      case 'rules': return run(() => this.print(written.length ? written.map((r, i) => `${i + 1}  ${r}`).join('\n') : 'No written rules yet.', 'info'));
+      case 'erase': return run(() => {
+        const rule = written[Number(arg) - 1];
+        if (rule) this.act.erase(rule); else this.print(written.length ? `Which one? Type erase and a number from 1 to ${written.length}.` : 'There are no written rules to erase.', 'bad');
+      });
+      case 'undo': return run(() => {
+        const slot = lawNamed(arg);
+        if (!slot) this.print('Undo which law? For example, undo gravity.', 'bad');
+        else if (!this.view?.undo.includes(slot.key)) this.print('That law has not been changed.', 'bad');
+        else this.act.rollback(slot.key);
+      });
+    }
+    return false;
   }
 
-  private options(slot: Slot) {
-    const { laws } = this.view!, bank = this.bank!;
-    return h('ul', { class: 'options' }, ...slot.options.map((o, i) => {
-      const current = laws[slot.key] === i, afford = canAfford(bank, o.cost);
-      return h('li', { class: current ? 'current' : '' },
-        h('button', {
-          'data-k': `${slot.key}=${i}`, disabled: current || !afford || !this.near,
-          onclick: () => this.act.rewrite(slot.key, i),
-        },
-        h('b', {}, showIn(slot, o.value)), h('span', { class: 'why' }, o.note),
-        h('span', { class: 'cost' }, ...(current ? ['in force'] : this.cost(o.cost)),
-          !current && o.chaos > 0 && h('em', {}, `+${o.chaos} instability`))));
-    }));
+  // ---- The window ---------------------------------------------------------
+
+  private place() {
+    if (this.el.hidden) return;
+    const w = this.el.offsetWidth, tall = this.el.offsetHeight, small = innerWidth <= 720;
+    // On a phone it sits near the top, clear of the keyboard.
+    const x = this.at?.x ?? (small ? 8 : innerWidth - w - 14), y = this.at?.y ?? (small ? 8 : innerHeight - tall - 70);
+    const left = Math.min(Math.max(x, 0), Math.max(0, innerWidth - w)), top = Math.min(Math.max(y, 0), Math.max(0, innerHeight - 60));
+    this.el.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    const middle = left + w / 2;
+    this.act.moved(w > innerWidth * 0.75 ? 0 : middle > innerWidth / 2 ? (innerWidth - left) / 2 : -(left + w) / 2);
   }
-  private cost(cost: Cost): (Node | string)[] {
-    const list = ORES.filter((o) => cost[o]);
-    return list.length ? list.map((o) => oreChip(o, cost[o]!, this.bank![o] < cost[o]!)) : ['free'];
+  private drag(bar: HTMLElement) {
+    let grab: { x: number; y: number } | null = null;
+    bar.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      const r = this.el.getBoundingClientRect();
+      grab = { x: e.clientX - r.left, y: e.clientY - r.top };
+      bar.setPointerCapture(e.pointerId);
+    });
+    bar.addEventListener('pointermove', (e) => { if (grab) { this.at = { x: e.clientX - grab.x, y: e.clientY - grab.y }; this.place(); } });
+    for (const t of ['pointerup', 'pointercancel']) bar.addEventListener(t, () => { grab = null; });
   }
 }
-export { SLOTS };

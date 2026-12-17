@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Connection, SILENCE_MS } from '../src/client/net.ts';
+import { PROTOCOL } from '../src/shared/world.ts';
 import { roomFrom } from '../src/client/room.ts';
 
 test('a pasted link, path or code finds the same world', () => {
@@ -22,7 +23,7 @@ test('a connection that goes quiet is replaced, with the same character', (t) =>
   Object.assign(globalThis, { WebSocket: FakeSocket, location: { protocol: 'https:', host: 'x' } });
   const status: (string | null)[] = [];
   new Connection('abc123defg', { name: 'Ada' }, {
-    welcome() {}, update() {}, refused() {}, ended() {}, status: (s) => status.push(s),
+    welcome() {}, update() {}, refused() {}, ended() {}, outdated() {}, status: (s) => status.push(s),
   });
   const say = (i: number, m: unknown) => sockets[i].onmessage({ data: JSON.stringify(m) });
   sockets[0].onopen();
@@ -34,7 +35,7 @@ test('a connection that goes quiet is replaced, with the same character', (t) =>
   assert.equal(sockets.length, 2, 'a silent one is replaced');
   assert.match(status.at(-1)!, /Reconnecting/);
   sockets[1].onopen();
-  assert.deepEqual(JSON.parse(sockets[1].sent[0]), { t: 'join', name: 'Ada', code: 'SECRET22' });
+  assert.deepEqual(JSON.parse(sockets[1].sent[0]), { t: 'join', v: PROTOCOL, name: 'Ada', code: 'SECRET22' });
   say(1, { t: 'welcome', code: 'SECRET22' });
   assert.equal(status.at(-1), null);
 });

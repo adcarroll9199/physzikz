@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { World } from '../src/shared/world.ts';
-import { SLOTS } from '../src/shared/laws.ts';
+import type { Value } from '../src/shared/laws.ts';
 import { seeded, MINE, ISLET } from '../src/shared/map.ts';
 
 const make = (seed: number) => new World(seed, seeded(99));
@@ -10,7 +10,7 @@ const join = (w: World, name: string) => {
   return r.player;
 };
 const set = (w: World, slot: string, value: unknown) => {
-  w.laws[slot] = SLOTS.get(slot)!.options.findIndex((o) => o.value === value); w.lawsChanged();
+  w.laws[slot] = value as Value; w.lawsChanged();
 };
 const node = (w: World, kind: string, near: { x: number; y: number }) => [...w.nodes.values()]
   .find((n) => n.kind === kind && Math.hypot(n.x - near.x, n.y - near.y) < 6)!;
