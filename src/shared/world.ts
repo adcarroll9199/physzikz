@@ -3,14 +3,14 @@
 
 import { SLOTS, ORES, RULE_IDS, initialLaws, instability, canAfford, legal, surcharge, weigh } from './laws.ts';
 import type { Cost, LawState, Ore, Value } from './laws.ts';
-import { MAX_RULES, parse, quote } from './lawscript.ts';
-import type { Act, Rule, Who } from './lawscript.ts';
+import { MAX_RULES, against, parse, quote } from './lawscript.ts';
+import type { Act, Person, Rule, Who } from './lawscript.ts';
 import { swears, wordsIn } from './swears.ts';
 import { generateMap, inside, at, SIZE, T, WALL_HEIGHT } from './map.ts';
 import type { GameMap, NodeKind } from './map.ts';
 
 /** Raise this when browsers and the server must change together. */
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 export const TICK_MS = 300;
 export const MAX_ONLINE = 4;
 export const MAX_NODES = 400;
@@ -56,8 +56,10 @@ export interface Delta {
   t: 's'; k: number; c: number; p: Position[]; m: [number, number, number][];
   n?: NodeRow[]; r?: number[]; b?: Record<Ore, number>; l?: LawView; e?: GameEvent[]; who?: Roster;
 }
-export interface LawView { laws: LawState; active: LawState; undo: string[]; chaos: number; written: string[] }
-export interface Written { text: string; rule: Rule; chaos: number }
+export interface LawView { laws: LawState; active: LawState; undo: string[]; chaos: number; written: WrittenView[] }
+export interface Written { text: string; rule: Rule; chaos: number; cost: Cost; /** Who wrote it; 0 if nobody remembers. */ author: number }
+/** `against` lists the players a rule names. Only its author can lift such a rule for free. */
+export interface WrittenView { text: string; author: number; against: number[]; cost: Cost }
 export type Roster = { id: number; name: string; online: boolean; mined: number; deaths: number }[];
 export interface Welcome {
   t: 'welcome'; you: number; code: string; seed: number; c: number; nodes: NodeRow[];
@@ -86,7 +88,7 @@ export class World {
   actionsThisTick = 0;
   private nextId = 1;
   private nodeAt = new Map<number, GameNode>();
-  private queue: { action: string; ctx: Context; depth: number; at: number; n: number; who: Who }[] = [];
+  private queue: { action: string; ctx: Context; depth: number; at: number; n: number; who: Who; to?: number }[] = [];
   private touching = new Set<string>();
   private events: GameEvent[] = [];
   private changedNodes = new Set<number>();
@@ -292,6 +294,9 @@ export class World {
   private pay(p: Player, base: Cost): boolean {
     const [tx, ty] = this.map.terminal;
     if (dist(p, { x: tx, y: ty }) > TERMINAL_RANGE) { this.tell(p, 'Stand next to the Terminal to change a law.'); return false; }
+    return this.charge(p, base);
+  }
+  private charge(p: Player, base: Cost): boolean {
     const cost = surcharge(base, this.instability);
     if (!canAfford(this.bank, cost)) { this.tell(p, 'The bank is short of ore for that.'); return false; }
     for (const o of ORES) this.bank[o] -= cost[o] ?? 0;
@@ -300,7 +305,7 @@ export class World {
   }
   private write(p: Player, text: unknown) {
     if (typeof text !== 'string') return;
-    const law = parse(text);
+    const law = parse(text, this.online.map(({ id, name }) => ({ id, name })));
     if (!law.ok) return this.tell(p, law.error);
     if (law.kind === 'set') {
       if (this.laws[law.slot.key] === law.value) return this.tell(p, 'It already is.');
@@ -310,16 +315,21 @@ export class World {
     if (this.written.length >= MAX_RULES) return this.tell(p, `A world holds ${MAX_RULES} written rules. Erase one first.`);
     const { cost, chaos } = quote(law);
     if (!this.pay(p, cost)) return;
-    this.written.push({ text: law.text, rule: law.rule, chaos });
-    this.emit('wrote', { id: p.id, text: law.text });
+    this.written.push({ text: law.text, rule: law.rule, chaos, cost, author: p.id });
+    this.emit('wrote', { id: p.id, text: law.text, against: against(law.rule) });
     this.lawsChanged();
   }
   /** Erases by the rule's own text, so two people erasing at once can't hit the wrong one. */
   private erase(p: Player, text: unknown) {
     const i = this.written.findIndex((r) => r.text === text);
     if (i < 0) return;
+    const { rule, author, cost } = this.written[i];
+    // A rule that names someone has to be bought off, except by whoever wrote it. That works
+    // from anywhere: the rule itself might be what keeps them away from the Terminal.
+    const paid = against(rule).length > 0 && author !== p.id;
+    if (paid && !this.charge(p, cost)) return;
     this.written.splice(i, 1);
-    this.emit('erased', { id: p.id, text });
+    this.emit('erased', { id: p.id, text, paid });
     this.lawsChanged();
   }
   private rollback(p: Player, key: unknown) {
@@ -361,7 +371,7 @@ export class World {
     this.advanceClock();
     const due = this.queue.filter((q) => q.at <= this.tick);
     this.queue = this.queue.filter((q) => q.at > this.tick);
-    for (const q of due) this.act(q.action, q.ctx, q.depth, q.n, q.who);
+    for (const q of due) this.act(q.action, q.ctx, q.depth, q.n, q.who, q.to);
     this.fireTimers();
     for (const p of this.online) {
       this.suffer(p);
@@ -385,8 +395,9 @@ export class World {
   }
 
   private suffer(p: Player) {
-    if (p.ice) p.ice--;
     if (p.safe) p.safe--;
+    // A moment of mercy after thawing too, or a fast rule could freeze someone for good.
+    if (p.ice && --p.ice === 0) p.safe = SAFE_TICKS;
     if (p.fire && --p.fire === 0) this.die(p);
   }
   /** Back to the village with nothing to your name. The shared bank is left alone. */
@@ -517,16 +528,22 @@ export class World {
       if (action !== 'nothing') this.enqueue(action, ctx, depth);
     }
     for (const { rule } of this.written) {
-      if ((rule.when === trigger && (!rule.word || ctx.words?.has(rule.word))) || (trigger === 'rock.mined' && rule.when === `${ctx.kind}.mined`)) this.runRule(rule, ctx, depth);
+      let cause = ctx;
+      if (rule.by && rule.by.id !== ctx.player.id) {
+        // Touching takes two, and either of them may be the one named.
+        if (ctx.other?.id !== rule.by.id) continue;
+        cause = { ...ctx, x: ctx.other.x, y: ctx.other.y, player: ctx.other, other: ctx.player };
+      }
+      if ((rule.when === trigger && (!rule.word || ctx.words?.has(rule.word))) || (trigger === 'rock.mined' && rule.when === `${ctx.kind}.mined`)) this.runRule(rule, cause, depth);
     }
   }
-  private enqueue(action: string, ctx: Context, depth: number, n = DEFAULT_AMOUNT[action] ?? 1, who: Who = 'player') {
-    if (this.queue.length < MAX_QUEUE) this.queue.push({ action, ctx, depth, at: this.tick + 1, n, who });
+  private enqueue(action: string, ctx: Context, depth: number, n = DEFAULT_AMOUNT[action] ?? 1, who: Who = 'player', to?: number) {
+    if (this.queue.length < MAX_QUEUE) this.queue.push({ action, ctx, depth, at: this.tick + 1, n, who, to });
   }
   private runRule(rule: Rule, ctx: Context, depth: number) {
     if (rule.time && (rule.time === 'night') !== this.night) return;
     if (rule.chance < 100 && this.rng() * 100 >= rule.chance) return;
-    for (const a of rule.acts) this.enqueue(ACTION[a.verb], ctx, depth, a.n, a.who);
+    for (const a of rule.acts) this.enqueue(ACTION[a.verb], ctx, depth, a.n, a.who, a.to?.id);
   }
   /** `every 30 seconds` rules happen next to one player, picked at random. */
   private fireTimers() {
@@ -551,12 +568,12 @@ export class World {
     this.emit('launch', { id: p.id });
   }
 
-  act(action: string, ctx: Context, depth: number, n = DEFAULT_AMOUNT[action] ?? 1, who: Who = 'player') {
+  act(action: string, ctx: Context, depth: number, n = DEFAULT_AMOUNT[action] ?? 1, who: Who = 'player', to?: number) {
     if (this.actionsThisTick >= MAX_ACTIONS) return;
     this.actionsThisTick++;
     const { x, y, player } = ctx;
     const near = (r: number) => [...this.nodes.values()].filter((k) => dist(k, { x, y }) <= r);
-    const people = who === 'player' ? [player] : this.online.filter((q) => who === 'everyone' || q !== player);
+    const people = who === 'player' ? [player] : this.online.filter((q) => (who === 'named' ? q.id === to : who === 'everyone' || q !== player));
     switch (action) {
       case 'grow_tree': case 'duplicate_rock': {
         const kind = action === 'grow_tree' ? 'tree' : ctx.kind && ctx.kind !== 'tree' ? ctx.kind : 'copper';
@@ -704,7 +721,7 @@ export class World {
     active: this.flicker ? { ...this.laws, [this.flicker.slot]: this.flicker.to } : this.laws,
     undo: [...SLOTS.values()].filter((s) => this.laws[s.key] !== s.initial || this.history[s.key]?.length).map((s) => s.key),
     chaos: this.instability,
-    written: this.written.map((r) => r.text),
+    written: this.written.map((r) => ({ text: r.text, author: r.author, against: against(r.rule), cost: r.cost })),
   });
 
   welcome(p: Player): Welcome {
@@ -732,7 +749,7 @@ export class World {
   save() {
     return {
       v: 2, seed: this.map.seed, tick: this.tick, clock: this.clock, nextId: this.nextId,
-      bank: this.bank, laws: this.laws, history: this.history, written: this.written.map((r) => r.text),
+      bank: this.bank, laws: this.laws, history: this.history, written: this.written.map(({ text, rule, author }) => ({ text, author, named: [rule.by, ...rule.acts.map((a) => a.to)].filter((p): p is Person => !!p) })),
       nodes: [...this.nodes.values()],
       players: [...this.players.values()].map(({ id, name, code, x, y, mined, deaths }) => ({ id, name, code, x, y, mined, deaths })),
     };
@@ -750,9 +767,11 @@ export class World {
       const past = s.history?.[key]?.map(read).filter((v): v is Value => legal(slot, v));
       if (past?.length) w.history[key] = past;
     }
-    for (const text of (s.written ?? []).slice(0, MAX_RULES)) {
-      const law = parse(text);
-      if (law.ok && law.kind === 'rule') w.written.push({ text: law.text, rule: law.rule, chaos: quote(law).chaos });
+    for (const r of (s.written ?? []).slice(0, MAX_RULES)) {
+      // Rules used to be saved as plain text.
+      const { text, author, named } = typeof r === 'string' ? { text: r as string, author: 0, named: [] } : r;
+      const law = parse(text, named.filter((p, i) => named.findIndex((q) => q.id === p.id) === i));
+      if (law.ok && law.kind === 'rule') w.written.push({ text: law.text, rule: law.rule, author, ...quote(law) });
     }
     w.nodes.clear(); w.nodeAt.clear(); w.changedNodes.clear();
     for (const n of s.nodes) { w.nodes.set(n.id, { ...n }); w.nodeAt.set(at(n.x, n.y), w.nodes.get(n.id)!); }

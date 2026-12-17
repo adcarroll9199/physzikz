@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parse, quote, suggest, ruleText } from '../src/shared/lawscript.ts';
+import { parse, quote, suggest, ruleText, against } from '../src/shared/lawscript.ts';
 import type { Parsed } from '../src/shared/lawscript.ts';
 import { swears } from '../src/shared/swears.ts';
 import { ORES, SLOTS, legal, surcharge, weigh } from '../src/shared/laws.ts';
 import type { Cost } from '../src/shared/laws.ts';
 
-const good = (t: string) => { const p = parse(t); assert.ok(p.ok, `${t}: ${(p as any).error}`); return p as Parsed & { ok: true }; };
+const US = [{ id: 1, name: 'Ada' }, { id: 2, name: 'Bo' }, { id: 3, name: 'Big Bo' }, { id: 4, name: 'Rock' }];
+const good = (t: string, who?: typeof US) => { const p = parse(t, who); assert.ok(p.ok, `${t}: ${(p as any).error}`); return p as Parsed & { ok: true }; };
 const price = (t: string) => quote(good(t)).cost;
 const bad = (t: string, why: RegExp) => { const p = parse(t); assert.ok(!p.ok, t); assert.match(p.error, why, t); };
 // Rough worth of a price, so "more expensive" can be compared across ores.
@@ -84,6 +85,39 @@ test('swearing is spotted, and innocent words are not', () => {
   for (const t of ['hello', 'Scunthorpe', 'class', 'pass the copper', 'assassin', 'grass', 'shift over', 'as if', 'cocktail', 'mine 55 iron', '***', '* * *', 'assess this', 'bass', 'scrap', 'passing', 'it was 455 wood', 'dampen', '']) assert.ok(!swears(t), t);
 });
 
+test('rules can name people who are in the game', () => {
+  const is = (t: string, want: string) => { const p = good(t, US); assert.equal(p.text, want, t); assert.equal(good(p.text, US).text, want, 'reads back'); return p as any; };
+  is('every 30 seconds do burn bo', 'every 30 seconds do burn @Bo');
+  is('if Bo swears do burn bo', 'when @Bo swears do burn @Bo');
+  is('when big bo says banana do freeze Big Bo and launch ada', 'when @Big Bo says banana do freeze @Big Bo and launch @Ada');
+  is('when @Bo.mines at night do send @Ada home', 'when @Bo mines at night do send @Ada home');
+  is('when player.says bo do launch player', 'when player.says bo do launch player');
+  assert.deepEqual(against(is('when bo touches do launch ada and burn bo', 'when @Bo touches do launch @Ada and burn @Bo').rule), [2, 1]);
+  assert.equal(is('when tree.cut do burn @rock', 'when tree.cut do burn @Rock').rule.acts[0].to.id, 4);
+  is('when rock.mined do duplicate rock', 'when rock.mined do duplicate rock');
+  is('gravity = 0.5', 'world.gravity = 0.5');
+  for (const [t, why] of [['when tree.cut do burn zed', /Nobody called "zed" is in the game/], ['when @zed swears do burn player', /Nobody called "zed"/],
+    ['when tree.cut do burn adda', /Did you mean @Ada/], ['when bo flies do burn bo', /What Bo does can be/], ['when bo', /Add what Bo does/], ['when tree.cut do burn everyon', /mean everyone/]] as const) {
+    const p = parse(t, US); assert.ok(!p.ok, t); assert.match(p.error, why);
+  }
+  assert.ok(!parse('when tree.cut do burn Bo').ok, 'nobody online by that name');
+  assert.ok(!parse('when tree.cut do burn \ue001', US).ok, 'no way to fake a name');
+  for (const name of ['(.*', '[a', 'do', '$&', '@', 'a\\', '3', "O'Neil-Smith"]) {
+    const p = parse(`when @${name} swears do burn @${name}`, [{ id: 9, name }]);
+    assert.ok(p.ok, `${name}: ${(p as any).error}`); assert.deepEqual(against((p as any).rule), [9]);
+  }
+  assert.ok(suggest('when tree.cut do burn ', US).includes('@Big Bo'));
+  assert.deepEqual(suggest('when tree.cut do burn ad', US), ['@Ada']);
+  assert.ok(suggest('when @Big Bo ', US).includes('swears'));
+});
+
+test('aiming at someone costs more than hitting whoever caused it', () => {
+  const p = (t: string) => worth(quote(good(t, US)).cost);
+  assert.ok(p('when tree.cut do burn bo') > p('when tree.cut do burn player'));
+  assert.ok(p('when tree.cut do burn bo') < p('when tree.cut do burn everyone'));
+  assert.ok(p('when bo swears do burn bo') < p('when player.swears do burn player'));
+});
+
 test('mistakes explain themselves', () => {
   bad('gravty = 0', /Did you mean gravity/);
   bad('gravity = -5', /0 to 3/); bad('gravity = banana', /number from 0 to 3/); bad('gravity', /Say what/);
@@ -100,12 +134,12 @@ test('following the suggestions always leads to a law that works', () => {
   for (let run = 0; run < 400; run++) {
     let text = '';
     for (let i = 0; i < 14; i++) {
-      const next = suggest(text);
-      const p = parse(text);
+      const next = suggest(text, US);
+      const p = parse(text, US);
       if (!next.length || (p.ok && i > 8)) break;
       text += `${next[(run * 7 + i * 13 + (run >> 3)) % next.length]} `;
     }
-    const p = parse(text);
+    const p = parse(text, US);
     if (!p.ok) assert.fail(`"${text}": ${p.error}`);
     if (p.kind === 'rule') assert.equal(ruleText(p.rule), p.text);
   }

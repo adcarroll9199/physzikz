@@ -176,6 +176,7 @@ function play(room: string, who: { name: string; code?: string }) {
   }
   const isAlone = () => roster.filter((r) => r.online).length < 2;
   function drawPeople() {
+    terminal.who(me, roster.filter((r) => r.online).map(({ id, name }) => ({ id, name })));
     alone.hidden = !isAlone();
     people.replaceChildren(...roster.filter((r) => r.online).map((r) =>
       h('div', {}, h('i', { style: `background:${color(r.id)}` }), r.name, h('span', {}, `${r.mined} mined${r.deaths ? `, died ${r.deaths}` : ''}`))));
@@ -229,9 +230,15 @@ function play(room: string, who: { name: string; code?: string }) {
       }
       case 'wrote': case 'erased': {
         const text = e.text as string, gone = e.e === 'erased';
-        write(person(e.id), gone ? ' erased ' : ' wrote ', h('code', {}, text));
-        showBanner(text, gone ? 'erased' : 'a new law');
-        terminal.print(`${nameOf(e.id)} ${gone ? 'erased' : 'wrote'}: ${text}`, 'done');
+        const did = e.paid ? 'paid to undo' : gone ? 'erased' : 'wrote', atMe = !gone && e.id !== me && (e.against as number[]).includes(me);
+        write(person(e.id), ` ${did} `, h('code', {}, text));
+        showBanner(text, atMe ? `${nameOf(e.id)} wrote a law about you` : e.paid ? 'paid off' : gone ? 'erased' : 'a new law');
+        terminal.print(`${nameOf(e.id)} ${did}: ${text}`, 'done');
+        if (atMe) {
+          const n = law!.written.findIndex((r) => r.text === text) + 1;
+          write(h('em', {}, `That one names you. Open the Terminal and type pay ${n} to be rid of it.`));
+          terminal.print(`That one names you. Type pay ${n} to be rid of it.`, 'bad');
+        }
         break;
       }
       case 'flicker': write(h('em', {}, 'The world stutters: '), h('code', {}, lineText(e.slot as string, { ...law!.laws, [e.slot as string]: e.to as Value }))); break;

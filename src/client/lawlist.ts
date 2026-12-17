@@ -2,7 +2,7 @@
 
 import { LAWS, ORES, canAfford, surcharge } from '../shared/laws.ts';
 import type { Cost, LawState, Ore, Slot, Value } from '../shared/laws.ts';
-import type { LawView } from '../shared/world.ts';
+import type { LawView, WrittenView } from '../shared/world.ts';
 import { h, ORE_COLOR } from './dom.ts';
 
 export const show = (v: Value) => (typeof v === 'number' && Number.isInteger(v) ? v.toFixed(1) : String(v));
@@ -19,6 +19,8 @@ export function costChips(cost: Cost, bank: Record<Ore, number>): (Node | string
   const list = ORES.filter((o) => cost[o]);
   return list.length ? list.map((o) => oreChip(o, cost[o]!, bank[o] < cost[o]!)) : ['free'];
 }
+/** What this player must pay to lift a rule, or null if they can simply erase it. */
+export const ransom = (r: WrittenView, me: number, chaos: number) => (r.against.length && r.author !== me ? surcharge(r.cost, chaos) : null);
 export const oreChip = (ore: Ore, n: number, short = false) =>
   h('span', { class: `ore${short ? ' short' : ''}` }, h('i', { style: `background:${ORE_COLOR[ore]}` }), `${n} ${ore}`);
 
@@ -35,6 +37,7 @@ export class LawList {
   private bank: Record<Ore, number> | null = null;
   private near = false;
   private act: LawActions;
+  me = 0;
 
   constructor(act: LawActions) {
     this.act = act;
@@ -81,8 +84,11 @@ export class LawList {
       if (open) rows.push(this.options(open));
     }
     rows.push(h('p', { class: 'comment' }, '// written by you'));
-    for (const text of this.view.written) {
-      rows.push(h('div', { class: 'written' }, h('span', {}, text), h('button', { class: 'undo', 'data-k': `erase-${text}`, onclick: () => this.act.erase(text) }, 'erase')));
+    for (const r of this.view.written) {
+      const price = ransom(r, this.me, this.view.chaos), mine = r.against.includes(this.me);
+      rows.push(h('div', { class: `written${mine ? ' mine' : ''}` }, h('span', {}, r.text, mine && h('em', {}, ' names you')),
+        price && h('span', { class: 'cost' }, ...costChips(price, this.bank!)),
+        h('button', { class: 'undo', 'data-k': `erase-${r.text}`, disabled: !!price && !canAfford(this.bank!, price), onclick: () => this.act.erase(r.text) }, price ? 'pay to undo' : 'erase')));
     }
     if (!this.view.written.length) rows.push(h('p', { class: 'note' }, 'Nothing yet. Type one in the Write tab.'));
     this.body.replaceChildren(...rows);

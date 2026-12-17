@@ -346,3 +346,65 @@ test('even a cruel world leaves time to play', () => {
   run(w, 20); const died = p.deaths; run(w, 100);
   assert.equal(p.deaths, died);
 });
+
+test('a named player suffers, and has to pay to be free', () => {
+  const w = make(), ada = join(w, 'Ada'), bo = join(w, 'Bo'), cy = join(w, 'Cy');
+  rich(w);
+  w.command(ada, { t: 'write', text: 'when tree.cut do freeze Bo' });
+  const text = 'when tree.cut do freeze @Bo', rule = w.written[0];
+  assert.equal(rule.text, text);
+  w.act('freeze_player', { x: 0, y: 0, player: cy }, 0, 1, 'named', bo.id);
+  assert.deepEqual([ada.ice > 0, bo.ice > 0, cy.ice > 0], [false, true, false]);
+  // Bo is frozen, so paying has to work from where they are. It costs what the rule did, plus instability.
+  bo.x = 5; bo.y = 5;
+  const before = { ...w.bank }, chaos = w.instability;
+  assert.ok(chaos > 0);
+  w.command(bo, { t: 'erase', text });
+  assert.equal(w.written.length, 0);
+  for (const [o, n] of Object.entries(rule.cost)) assert.equal(before[o as 'iron'] - w.bank[o as 'iron'], Math.ceil(n * (1 + chaos / 100) - 1e-9), o);
+  // With an empty bank they are stuck with it, but the author can take it back for free.
+  w.command(ada, { t: 'write', text });
+  for (const o of ORES) w.bank[o] = 0;
+  w.command(bo, { t: 'erase', text }); assert.equal(w.written.length, 1, 'cannot dodge the price');
+  w.command(cy, { t: 'erase', text }); assert.equal(w.written.length, 1, 'nor can a friend');
+  w.command(ada, { t: 'erase', text }); assert.equal(w.written.length, 0);
+});
+
+test('only people in the game can be named, and leaving is no escape', () => {
+  const w = make(), ada = join(w, 'Ada'), bo = join(w, 'Bo');
+  rich(w);
+  w.leave(bo);
+  w.command(ada, { t: 'write', text: 'every 5 seconds do freeze Bo' });
+  assert.equal(w.written.length, 0, 'Bo is not here');
+  join(w, 'Bo', bo.code);
+  w.command(ada, { t: 'write', text: 'every 5 seconds do freeze Bo' });
+  w.leave(bo); run(w, 60);
+  assert.equal(bo.ice, 0); assert.equal(ada.ice, 0, 'nobody stands in for them');
+  const copy = World.load(JSON.parse(JSON.stringify(w.save())), seeded(3));
+  const back = copy.join('Bo', bo.code); assert.ok(back.ok);
+  assert.equal(copy.written[0].author, ada.id);
+  let free = 0, frozen = 0;
+  for (let i = 0; i < 600; i++) { copy.step(); if (back.player.ice) frozen++; else free++; }
+  assert.ok(frozen > 100 && free > 250, `frozen ${frozen}, free ${free}`);
+});
+
+test('a rule about one person ignores everyone else', () => {
+  const w = make(), ada = join(w, 'Ada'), bo = join(w, 'Bo');
+  rich(w);
+  w.command(ada, { t: 'write', text: 'if Bo swears do burn Bo' });
+  w.command(ada, { t: 'say', text: 'shit' }); run(w, 4);
+  assert.deepEqual([ada.fire, bo.fire], [0, 0]);
+  w.command(bo, { t: 'say', text: 'shit' }); run(w, 4);
+  assert.ok(bo.fire > 0); assert.equal(ada.fire, 0);
+});
+
+test('touching counts for whichever of the two is named', () => {
+  for (const name of ['Ada', 'Bo']) {
+    const w = make(), ada = join(w, 'Ada'), bo = join(w, 'Bo');
+    rich(w); bo.x = ada.x + 6;
+    run(w, 2);
+    w.command(ada, { t: 'write', text: `when ${name} touches do freeze player` });
+    bo.x = ada.x + 1; bo.y = ada.y; run(w, 4);
+    assert.deepEqual([ada.ice > 0, bo.ice > 0], [name === 'Ada', name === 'Bo']);
+  }
+});

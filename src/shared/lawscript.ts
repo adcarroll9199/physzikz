@@ -8,9 +8,10 @@ import type { Cost, Slot, Value } from './laws.ts';
 export const MAX_RULES = 6;
 export const MAX_TEXT = 140;
 
-export type Who = 'player' | 'others' | 'everyone';
-export interface Act { verb: string; n: number; who: Who }
-export interface Rule { when: string; /** For player.says: the word to listen for. */ word: string; every: number; time: 'day' | 'night' | null; chance: number; acts: Act[] }
+export type Who = 'player' | 'others' | 'everyone' | 'named';
+export interface Person { id: number; name: string }
+export interface Act { verb: string; n: number; who: Who; /** Who exactly, when `who` is named. */ to?: Person }
+export interface Rule { /** Only counts when this person sets it off. */ by?: Person; when: string; /** For player.says: the word to listen for. */ word: string; every: number; time: 'day' | 'night' | null; chance: number; acts: Act[] }
 export type Parsed =
   | { ok: true; kind: 'set'; slot: Slot; value: Value; text: string }
   | { ok: true; kind: 'rule'; rule: Rule; text: string }
@@ -43,13 +44,13 @@ interface Verb {
   grows?: (n: number) => number;
   says: (a: Act) => string;
 }
-const people = (w: Who) => ({ player: 'whoever caused it', others: 'everyone else', everyone: 'everyone' })[w];
+const people = (a: Act) => ({ player: 'whoever caused it', others: 'everyone else', everyone: 'everyone', named: a.to?.name })[a.who];
 const VERBS: Record<string, Verb> = {
   grow: { form: ['N', 'tree'], max: 5, cost: { wood: 20, copper: 10 }, chaos: 4, says: (a) => (a.n > 1 ? `${a.n} trees spring up` : 'a tree springs up') },
-  launch: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 25, iron: 10 }, crowd: { iron: 100, crystal: 25 }, chaos: 6, says: (a) => `${people(a.who)} is thrown somewhere nearby` },
-  send: { form: ['WHO', 'home'], who: ['player', 'others', 'everyone'], cost: { copper: 15, iron: 5 }, crowd: { iron: 50, crystal: 10 }, chaos: 5, says: (a) => `${people(a.who)} is sent to the village` },
-  burn: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 30, iron: 20 }, crowd: { iron: 120, crystal: 30 }, chaos: 6, says: (a) => `${people(a.who)} catches fire, dies and starts over` },
-  freeze: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 20, iron: 10 }, crowd: { iron: 70, crystal: 15 }, chaos: 4, says: (a) => `${people(a.who)} is frozen solid for five seconds` },
+  launch: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 25, iron: 10 }, crowd: { iron: 100, crystal: 25 }, chaos: 6, says: (a) => `${people(a)} is thrown somewhere nearby` },
+  send: { form: ['WHO', 'home'], who: ['player', 'others', 'everyone'], cost: { copper: 15, iron: 5 }, crowd: { iron: 50, crystal: 10 }, chaos: 5, says: (a) => `${people(a)} is sent to the village` },
+  burn: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 30, iron: 20 }, crowd: { iron: 120, crystal: 30 }, chaos: 6, says: (a) => `${people(a)} catches fire, dies and starts over` },
+  freeze: { form: ['WHO'], who: ['player', 'others', 'everyone'], cost: { copper: 20, iron: 10 }, crowd: { iron: 70, crystal: 15 }, chaos: 4, says: (a) => `${people(a)} is frozen solid for five seconds` },
   gather: { form: ['everyone'], cost: { iron: 60, crystal: 12 }, chaos: 8, says: () => 'everyone is pulled to that spot' },
   swap: { form: ['players'], cost: { copper: 20, iron: 15 }, chaos: 5, says: () => 'they trade places with another player' },
   explode: { form: ['N'], max: 3, cost: { iron: 30, crystal: 6 }, chaos: 12, grows: (n) => n * n, says: (a) => `everything within ${a.n} ${a.n > 1 ? 'tiles' : 'tile'} is mined too` },
@@ -75,6 +76,37 @@ for (const law of LAWS) {
 // Last words too, such as `drops`, unless something already has that name.
 for (const [key, full] of FULL) if (!NAMES.has(full.split('.')[1])) NAMES.set(full.split('.')[1], SLOTS.get(key)!);
 export const lawNamed = (name: string) => NAMES.get(name.trim().toLowerCase().replace(/\s*=$/, ''));
+
+/** What a named player can be caught doing: `when @Bo swears`. */
+const DOES: Record<string, { when: string; says: string }> = {
+  speaks: { when: 'player.speaks', says: 'chats' }, swears: { when: 'player.swears', says: 'swears in chat' },
+  says: { when: 'player.says', says: 'says' }, steps: { when: 'player.steps', says: 'takes five steps' },
+  touches: { when: 'player.touches', says: 'comes side by side with someone' },
+  mines: { when: 'rock.mined', says: 'breaks an ore rock' }, chops: { when: 'tree.cut', says: 'cuts down a tree' },
+};
+const DOING: Record<string, string> = {
+  speak: 'speaks', talks: 'speaks', chats: 'speaks', swear: 'swears', curses: 'swears', say: 'says', step: 'steps', walks: 'steps', moves: 'steps',
+  touch: 'touches', mine: 'mines', chop: 'chops', cuts: 'chops',
+};
+
+// Names can hold spaces or be words of the language, so each one is swapped
+// for a single private character before the text is split into words.
+// Player names can't contain such characters, and typed ones are removed.
+const FIRST = 0xe000;
+const RESERVED = new Set([...Object.keys(TRIGGERS), ...Object.keys(VERBS), ...Object.values(VERBS).flatMap((v) => [...v.form, ...(v.who ?? [])]), ...Object.entries(PLURAL).flat(),
+  ...NAMES.keys(), ...Object.keys(DOES), ...Object.keys(DOING), ...'when if every second seconds sec secs at night day chance do and the a an then you someone anyone swap'.split(' ')]
+  .flatMap((w) => [w, ...w.split('.')]).map((w) => w.toLowerCase()));
+/** Whether a name can be typed without the @ and not be mistaken for something else. */
+const plain = (name: string) => /^\p{L}[\p{L}\p{N} '-]*$/u.test(name) && !name.toLowerCase().split(' ').some((w) => RESERVED.has(w));
+function markNames(text: string, who: Person[]): string {
+  let out = text.replace(/\p{C}/gu, ' ');
+  for (const [i, p] of [...who.entries()].sort((a, b) => b[1].name.length - a[1].name.length)) {
+    const name = p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}_.'@-])@${plain(p.name) ? '?' : ''}${name}(?![\\p{L}\\p{N}_']|-\\p{L})`, 'giu'), ` ${String.fromCharCode(FIRST + i)} `);
+  }
+  return out;
+}
+const named = (word: string | undefined, who: Person[]): Person | undefined => (word?.length === 1 ? who[word.charCodeAt(0) - FIRST] : undefined);
 
 const IGNORED = new Set(['the', 'a', 'an', 'then']);
 const tokenize = (text: string) => text.toLowerCase().replace(/_/g, ' ').replace(/->/g, ' do ').replace(/=/g, ' = ')
@@ -107,18 +139,19 @@ function choose(word: string | undefined, words: string[], what: string): string
 }
 const numeric = (w: string | undefined) => (w !== undefined && /^-?(\d+\.?\d*|\.\d+)$/.test(w) ? Number(w) : null);
 
-export function parse(text: string): Parsed {
+/** `who` is everyone a law may name. */
+export function parse(text: string, who: Person[] = []): Parsed {
   try {
     if (text.length > MAX_TEXT) throw new Wrong('That law is too long.');
-    const w = tokenize(text);
+    const w = tokenize(markNames(text, who));
     if (!w.length) throw new Wrong('Type a law, or help.');
     if (w[0] === 'when' || w[0] === 'every') {
-      const rule = parseRule(w);
+      const rule = parseRule(w, who);
       return { ok: true, kind: 'rule', rule, text: ruleText(rule) };
     }
     return parseSetting(w);
   } catch (e) {
-    if (e instanceof Wrong) return { ok: false, error: e.message };
+    if (e instanceof Wrong) return { ok: false, error: e.message.replace(/[\ue000-\uf8ff]/g, (c) => `@${named(c, who)?.name}`) };
     throw e;
   }
 }
@@ -147,7 +180,7 @@ function parseSetting(w: string[]): Parsed {
   return { ok: true, kind: 'set', slot, value, text: `${name} = ${value}` };
 }
 
-function parseRule(w: string[]): Rule {
+function parseRule(w: string[], people: Person[]): Rule {
   const rule: Rule = { when: '', word: '', every: 0, time: null, chance: 100, acts: [] };
   let i = 1;
   if (w[0] === 'every') {
@@ -156,9 +189,15 @@ function parseRule(w: string[]): Rule {
     if (!Number.isInteger(n) || n < 5 || n > 600) throw new Wrong('Every can be 5 to 600 seconds, in whole seconds.');
     if (w[i] && /^sec(ond)?s?$/.test(w[i])) i++;
     rule.every = n;
-  } else rule.when = choose(w[i++], Object.keys(TRIGGERS), 'what sets it off');
+  } else if (named(w[i], people)) {
+    rule.by = named(w[i++], people);
+    const does = w[i++]?.replace(/^(player)?\./, '');
+    rule.when = DOES[choose(does && (DOING[does] ?? does), Object.keys(DOES), `what ${rule.by!.name} does`)].when;
+  } else if (w[i]?.startsWith('@')) throw new Wrong(nobody(w[i], people));
+  else rule.when = choose(w[i++], Object.keys(TRIGGERS), 'what sets it off');
   if (rule.when === 'player.says') {
-    const word = w[i++];
+    const word = named(w[i], people)?.name.toLowerCase() ?? w[i];
+    i++;
     if (!word || ['do', 'at', 'chance'].includes(word)) throw new Wrong('Which word? For example, when player.says banana do freeze player.');
     if (!/^[\p{L}\p{N}]{2,16}$/u.test(word)) throw new Wrong('Listen for a single word of 2 to 16 letters.');
     rule.word = word;
@@ -184,7 +223,13 @@ function parseRule(w: string[]): Rule {
         if (n === null) continue;
         if (!Number.isInteger(n) || n < 1 || n > v.max!) throw new Wrong(`${verb} goes from 1 to ${v.max}.`);
         act.n = n; i++;
-      } else if (part === 'WHO') act.who = choose(w[i++], v.who!, `who to ${verb}`) as Who;
+      } else if (part === 'WHO') {
+        const to = named(w[i], people);
+        if (to) { act.who = 'named'; act.to = to; }
+        else if (w[i] && !v.who!.includes(w[i] as Who) && !nearest(w[i], v.who!)) throw new Wrong(nobody(w[i], people));
+        else act.who = choose(w[i], v.who!, `who to ${verb}`) as Who;
+        i++;
+      }
       else {
         if (!w[i] || !same(part, w[i])) throw new Wrong(`Finish it with "${part}": ${actText(act)}.`);
         i++;
@@ -196,16 +241,27 @@ function parseRule(w: string[]): Rule {
   return rule;
 }
 
+function nobody(word: string, people: Person[]): string {
+  const close = nearest(word.replace(/^@/, ''), people.map((p) => p.name.toLowerCase()));
+  const p = people.find((q) => q.name.toLowerCase() === close);
+  return p ? `I don't know "${word}". Did you mean @${p.name}?`
+    : `Nobody called "${word.replace(/^@/, '')}" is in the game right now. You can name ${list([...people.map((q) => `@${q.name}`), 'player', 'others', 'everyone'])}.`;
+}
+
 function actText(a: Act): string {
   const v = VERBS[a.verb], many = a.n > 1;
-  return [a.verb, ...v.form.flatMap((p) => (p === 'N' ? (many ? [String(a.n)] : []) : p === 'WHO' ? [a.who]
+  return [a.verb, ...v.form.flatMap((p) => (p === 'N' ? (many ? [String(a.n)] : []) : p === 'WHO' ? [a.to ? `@${a.to.name}` : a.who]
     : [many && v.form.includes('N') && p !== 'ore' ? (p === 'glitch' ? 'glitches' : `${p}s`) : p]))].join(' ');
 }
 /** The tidy way to write a rule. This is what gets stored and shown. */
 export function ruleText(r: Rule): string {
-  return [r.every ? `every ${r.every} seconds` : `when ${r.when}${r.word && ` ${r.word}`}`, r.time && `at ${r.time}`, r.chance < 100 && `chance ${r.chance}%`,
+  const when = r.by ? `@${r.by.name} ${Object.keys(DOES).find((d) => DOES[d].when === r.when)}` : r.when;
+  return [r.every ? `every ${r.every} seconds` : `when ${when}${r.word && ` ${r.word}`}`, r.time && `at ${r.time}`, r.chance < 100 && `chance ${r.chance}%`,
     `do ${r.acts.map(actText).join(' and ')}`].filter(Boolean).join(' ');
 }
+
+/** Everyone a rule singles out by name. They have to pay to be rid of it. */
+export const against = (r: Rule): number[] => [...new Set([r.by, ...r.acts.map((a) => a.to)].flatMap((p) => (p ? [p.id] : [])))];
 
 /** What it costs in a calm world. */
 export function quote(p: Parsed & { ok: true }): Quote {
@@ -216,19 +272,21 @@ export function quote(p: Parsed & { ok: true }): Quote {
   }
   const r = p.rule;
   const rate = r.every ? Math.min(4, Math.max(0.4, 20 / r.every)) : TRIGGERS[r.when].rate;
-  const often = rate * (r.time ? 0.6 : 1) * (0.25 + 0.75 * r.chance / 100);
+  const often = rate * (r.by ? 0.6 : 1) * (r.time ? 0.6 : 1) * (0.25 + 0.75 * r.chance / 100);
   const raw: Record<string, number> = {};
   let chaos = 0;
   for (const a of r.acts) {
-    const v = VERBS[a.verb], crowd = a.who !== 'player' && v.crowd;
-    const power = often * (v.grows ?? ((n: number) => n))(a.n);
+    const v = VERBS[a.verb], crowd = a.who !== 'player' && a.who !== 'named' && v.crowd;
+    // Aiming at someone costs half as much again, unless they set it off themselves.
+    const aimed = a.to && a.to.id !== r.by?.id ? 1.5 : 1;
+    const power = often * aimed * (v.grows ?? ((n: number) => n))(a.n);
     for (const [o, n] of Object.entries(crowd || v.cost)) raw[o] = (raw[o] ?? 0) + n * power;
     chaos += v.chaos * (crowd ? 2 : 1) * Math.sqrt(power);
   }
   const cost: Cost = {};
   for (const o of ORES) if (raw[o]) cost[o] = Math.max(1, Math.round(raw[o]));
-  const start = r.every ? `Every ${r.every} seconds, near one of you` : `${TRIGGERS[r.when].says}${r.word && ` "${r.word}"`}`;
-  const note = `${start}${r.time ? `, but only ${r.time === 'night' ? 'at night' : 'by day'}` : ''}${r.chance < 100 ? `, ${r.chance}% of the time` : ''}: ${r.acts.map((a) => VERBS[a.verb].says(a)).join(', and ')}.`;
+  const start = r.every ? `Every ${r.every} seconds, near one of you` : `${r.by ? `When ${r.by.name} ${Object.values(DOES).find((d) => d.when === r.when)!.says}` : TRIGGERS[r.when].says}${r.word && ` "${r.word}"`}`;
+  const note = `${start}${r.time ? `, but only ${r.time === 'night' ? 'at night' : 'by day'}` : ''}${r.chance < 100 ? `, ${r.chance}% of the time` : ''}: ${r.acts.map((a) => VERBS[a.verb].says(a.who === 'player' && r.by ? { ...a, who: 'named', to: r.by } : a)).join(', and ')}.`;
   return { cost, chaos: Math.max(1, Math.round(chaos)), note };
 }
 function between(slot: Slot, v: number): string {
@@ -237,21 +295,26 @@ function between(slot: Slot, v: number): string {
 }
 
 /** Words that could come next, for the suggestions under the prompt. */
-export function suggest(text: string): string[] {
-  const w = tokenize(text), open = !!text && !/\s$/.test(text), part = open ? w.pop() ?? '' : '';
-  const next = following(w);
-  return next.filter((x) => x.startsWith(part) && x !== part);
+export function suggest(text: string, who: Person[] = []): string[] {
+  const w = tokenize(markNames(text, who)), open = !!text && !/\s$/.test(text), part = open ? w.pop() ?? '' : '';
+  const next = following(w, who.map((p) => `@${p.name}`));
+  return next.filter((x) => x !== part && [part, `@${part}`].some((p) => x.toLowerCase().startsWith(p)));
 }
-function following(w: string[]): string[] {
+function following(w: string[], names: string[]): string[] {
+  const isName = (x: string | undefined) => x?.length === 1 && x.charCodeAt(0) >= FIRST;
   if (!w.length) return ['when', 'every', ...FULL.values()];
   if (w[0] !== 'when' && w[0] !== 'every') {
     const s = NAMES.get(w[0]);
     if (!s) return [];
     return w.length === 1 ? ['='] : w.length === 2 ? s.options.map((o) => String(o.value)) : [];
   }
+  if (w[0] === 'when' && isName(w[1])) {
+    if (w.length === 2) return Object.keys(DOES);
+    w = ['when', DOES[w[2]]?.when ?? w[2], ...w.slice(3)];
+  }
   const go = w.lastIndexOf('do'), last = w.at(-1)!;
   if (go < 0) {
-    if (w.length === 1) return w[0] === 'every' ? ['10', '30', '60'] : Object.keys(TRIGGERS);
+    if (w.length === 1) return w[0] === 'every' ? ['10', '30', '60'] : [...names, ...Object.keys(TRIGGERS)];
     if (w[0] === 'every' && w.length === 2) return ['seconds'];
     if (w[1] === 'player.says' && w.length === 2) return ['banana', 'sorry', 'lag'];
     if (last === 'at') return ['night', 'day'];
@@ -266,7 +329,7 @@ function following(w: string[]): string[] {
   const form = v.form.filter((p) => p !== 'N'), at = rest.length - (numbered ? 1 : 0);
   if (at < form.length) {
     const p = form[at];
-    return [...(v.max && !rest.length ? ['2', '3'].slice(0, v.max - 1) : []), ...(p === 'WHO' ? v.who! : [p])];
+    return [...(v.max && !rest.length ? ['2', '3'].slice(0, v.max - 1) : []), ...(p === 'WHO' ? [...v.who!, ...names] : [p])];
   }
   return [...(v.max && !rest.length ? ['2', '3'] : []), ...(w.includes('and') ? [] : ['and'])];
 }

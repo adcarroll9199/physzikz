@@ -31,7 +31,8 @@ Fixed points from chat: trees sideways 25 copper; gravity 0 = 150 iron,
 ## Guardrails
 Known words only. Hard limits on every number. Six written rules per world.
 Chain and per-tick limits still apply. No words exist for accounts, chat or
-the bank. Erasing and rolling back are free from anywhere.
+the bank. Erasing and rolling back are free from anywhere, except for rules
+that name someone (see below).
 
 ## Zero gravity
 Walk over water and walls; rocks drift. When it ends, anyone over water washes
@@ -45,3 +46,15 @@ you die (aka reset)". *(All details below are my call.)*
 - Dying: three seconds alight, then back to the village with the personal mined
   tally at zero. The bank is shared, so it is not touched.
 - Six seconds of mercy after dying, so no rule can trap someone in a loop.
+
+## Naming players (asked for on 2026-12-17)
+Asked for: rules that target a player by name, which that player can undo by
+paying the Terminal. Only people in the game right now can be named.
+*(The rest is my call.)*
+- `burn @Bo`, or `when @Bo swears do ...`. The @ is optional when typing unless
+  the name is also a word of the language.
+- Undoing costs the rule's own price plus the current instability surcharge,
+  from the shared bank. The author can erase it for free; anyone else pays.
+- Paying works from anywhere, because the rule may be what keeps them away.
+- Leaving the game pauses the rule; it applies again when they return.
+- Aiming at someone costs 1.5x. Six seconds of mercy now follow a thaw too.
