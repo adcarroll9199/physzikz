@@ -1,0 +1,6 @@
+node_modules/
+.wrangler/
+public/app.*
+public/*.woff*
+.DS_Store
+.dev.vars

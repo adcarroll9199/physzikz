@@ -1,0 +1,26 @@
+{
+  "name": "physzikz",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs && wrangler dev --port 8787",
+    "test": "node --test test/*.test.ts",
+    "test:live": "node test/live.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
+    "deploy": "node build.mjs && wrangler deploy"
+  },
+  "dependencies": {
+    "@fontsource/dm-mono": "^5.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.175.0"
+  }
+}

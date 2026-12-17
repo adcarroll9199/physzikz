@@ -1,0 +1,603 @@
+// The whole game, with no network or drawing code. The server owns one World
+// per group of friends and calls step() every tick.
+
+import { SLOTS, ORES, RULE_IDS, initialLaws, instability, canAfford } from './laws.ts';
+import type { LawState, Ore, Value } from './laws.ts';
+import { generateMap, inside, at, SIZE, T, WALL_HEIGHT } from './map.ts';
+import type { GameMap, NodeKind } from './map.ts';
+
+export const TICK_MS = 300;
+export const MAX_ONLINE = 4;
+export const MAX_NODES = 400;
+export const DAY = 480; // ticks in a full day at normal time
+const MAX_ACTIONS = 40, MAX_CHAIN = 6, MAX_QUEUE = 200, TERMINAL_RANGE = 3;
+const REGROW: Record<NodeKind, number> = { tree: 90, copper: 120, iron: 180, crystal: 450, voidstone: 650 };
+/** How much harder each kind is than plain rock. */
+const TOUGH: Record<NodeKind, number> = { tree: 1, copper: 1, iron: 1.67, crystal: 4, voidstone: 7 };
+const RARER: Partial<Record<NodeKind, NodeKind>> = { copper: 'iron', iron: 'crystal', crystal: 'voidstone', voidstone: 'copper' };
+const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
+export interface GameNode {
+  id: number; kind: NodeKind; x: number; y: number;
+  alive: boolean; hp: number; wait: number; temp: boolean;
+}
+export interface Creature { id: number; x: number; y: number; life: number }
+type Goal = { t: 'walk'; x: number; y: number } | { t: 'mine'; id: number } | { t: 'catch'; id: number };
+export interface Player {
+  id: number; name: string; code: string; x: number; y: number; mined: number; online: boolean;
+  goal: Goal | null; path: [number, number][]; budget: number; cooldown: number; steps: number;
+}
+interface Context { x: number; y: number; player: Player; kind?: NodeKind; other?: Player }
+export type GameEvent = { e: string; [k: string]: unknown };
+export type JoinResult = { ok: true; player: Player } | { ok: false; error: string };
+export type NodeRow = [id: number, kind: NodeKind, x: number, y: number, alive: 0 | 1];
+
+export interface Delta {
+  t: 's'; k: number; c: number; p: [number, number, number, 0 | 1][]; m: [number, number, number][];
+  n?: NodeRow[]; r?: number[]; b?: Record<Ore, number>; l?: LawView; e?: GameEvent[]; who?: Roster;
+}
+export interface LawView { laws: LawState; active: LawState; undo: string[]; chaos: number }
+export type Roster = { id: number; name: string; online: boolean; mined: number }[];
+export interface Welcome {
+  t: 'welcome'; you: number; code: string; seed: number; c: number; nodes: NodeRow[];
+  bank: Record<Ore, number>; law: LawView; who: Roster;
+  p: [number, number, number, 0 | 1][]; m: [number, number, number][];
+}
+
+const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+const emptyBank = () => Object.fromEntries(ORES.map((o) => [o, 0])) as Record<Ore, number>;
+
+export class World {
+  map: GameMap;
+  rng: () => number;
+  tick = 0;
+  clock = DAY * 0.1;
+  bank = emptyBank();
+  laws: LawState = initialLaws();
+  history: Record<string, number[]> = {};
+  flicker: { slot: string; to: number; until: number } | null = null;
+  players = new Map<number, Player>();
+  nodes = new Map<number, GameNode>();
+  creatures = new Map<number, Creature>();
+  instability = 0;
+  actionsThisTick = 0;
+  private nextId = 1;
+  private nodeAt = new Map<number, GameNode>();
+  private queue: { action: string; ctx: Context; depth: number; at: number }[] = [];
+  private touching = new Set<string>();
+  private events: GameEvent[] = [];
+  private changedNodes = new Set<number>();
+  private removedNodes: number[] = [];
+  private changed = { bank: false, laws: false, roster: false };
+
+  constructor(seed: number, rng: () => number = Math.random) {
+    this.map = generateMap(seed);
+    this.rng = rng;
+    for (const n of this.map.nodes) this.addNode(n.kind, n.x, n.y, false);
+  }
+
+  // ---- Laws ---------------------------------------------------------------
+
+  private lawIndex(slot: string) { return this.flicker?.slot === slot ? this.flicker.to : this.laws[slot]; }
+  law<V extends Value = Value>(slot: string): V { return SLOTS.get(slot)!.options[this.lawIndex(slot)].value as V; }
+
+  get climb() {
+    const g = this.law<number>('gravity');
+    return g >= 1 ? 1 : g >= 0.5 ? 2 : g >= 0.3 ? 3 : 12;
+  }
+  get reach() { const s = this.law<number>('size'); return s >= 4 ? 4 : s >= 2 ? 2 : 1; }
+
+  lawsChanged() {
+    this.instability = instability(this.laws);
+    this.changed.laws = true;
+    for (const p of this.players.values()) {
+      if (!this.standable(p.x, p.y)) { this.sendHome(p); this.emit('splash', { id: p.id }); }
+    }
+  }
+
+  // ---- Ground -------------------------------------------------------------
+
+  height(x: number, y: number) {
+    const i = at(x, y);
+    return this.map.type[i] === T.wall && this.law('stone') ? WALL_HEIGHT : this.map.height[i];
+  }
+  /** Ground someone could stand on, ignoring rocks and trees. */
+  standable(x: number, y: number) {
+    if (!inside(x, y)) return false;
+    const [tx, ty] = this.map.terminal;
+    if (x === tx && y === ty) return false;
+    const t = this.map.type[at(x, y)];
+    return t !== T.hut && (t !== T.water || this.law('water') === 'ice');
+  }
+  private blocked(x: number, y: number) {
+    const n = this.nodeAt.get(at(x, y));
+    if (!n || !n.alive || this.law<number>('size') < 1) return false;
+    return !(n.kind === 'tree' && this.law('trees') === 'sideways');
+  }
+  private canStep(x: number, y: number, nx: number, ny: number) {
+    const ok = (ax: number, ay: number) =>
+      this.standable(ax, ay) && !this.blocked(ax, ay) && this.height(ax, ay) - this.height(x, y) <= this.climb;
+    if (!ok(nx, ny)) return false;
+    return x === nx || y === ny || (ok(nx, y) && ok(x, ny));
+  }
+  /** A free tile for something new to appear on, next to (x, y). */
+  private freeTile(x: number, y: number): [number, number] | null {
+    const start = Math.floor(this.rng() * 8);
+    for (let i = 0; i < 8; i++) {
+      const [dx, dy] = AROUND[(i + start) % 8], nx = x + dx, ny = y + dy;
+      if (!this.standable(nx, ny) || this.nodeAt.has(at(nx, ny))) continue;
+      const t = this.map.type[at(nx, ny)];
+      if (t === T.plaza || t === T.water || t === T.wall) continue;
+      if (this.map.type[at(x, y)] !== T.water && Math.abs(this.height(nx, ny) - this.height(x, y)) > 1) continue;
+      if ([...this.players.values()].some((p) => p.x === nx && p.y === ny)) continue;
+      return [nx, ny];
+    }
+    return null;
+  }
+
+  /** Breadth-first search. Goes as near as possible when the goal is out of reach. */
+  private findPath(p: Player, done: (x: number, y: number) => boolean, toward?: { x: number; y: number }) {
+    const from = new Int32Array(SIZE * SIZE).fill(-1);
+    const start = at(p.x, p.y), list = [start];
+    from[start] = start;
+    let end = -1, best = start, bestD = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const here = list[i], x = here % SIZE, y = (here - x) / SIZE;
+      if (done(x, y)) { end = here; break; }
+      if (toward) {
+        const d = Math.hypot(x - toward.x, y - toward.y);
+        if (d < bestD) { bestD = d; best = here; }
+      }
+      for (const [dx, dy] of AROUND) {
+        const nx = x + dx, ny = y + dy;
+        if (!inside(nx, ny) || from[at(nx, ny)] !== -1 || !this.canStep(x, y, nx, ny)) continue;
+        from[at(nx, ny)] = here; list.push(at(nx, ny));
+      }
+    }
+    const found = end !== -1;
+    const path: [number, number][] = [];
+    for (let i = found ? end : best; i !== start; i = from[i]) path.unshift([i % SIZE, Math.floor(i / SIZE)]);
+    return { found, path };
+  }
+  private inReach(x: number, y: number, n: { x: number; y: number }) {
+    return Math.max(Math.abs(x - n.x), Math.abs(y - n.y)) <= this.reach
+      && Math.abs(this.height(x, y) - this.height(n.x, n.y)) <= Math.max(2, this.climb);
+  }
+  canReachNode(p: Player, n: GameNode) { return this.findPath(p, (x, y) => this.inReach(x, y, n)).found; }
+
+  // ---- Players ------------------------------------------------------------
+
+  join(rawName: string, code?: string): JoinResult {
+    const name = String(rawName ?? '').replace(/[\p{C}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16);
+    if (!name) return { ok: false, error: 'Type a name first.' };
+    let p = [...this.players.values()].find((q) => q.name.toLowerCase() === name.toLowerCase());
+    if (p && p.code !== String(code ?? '').trim().toUpperCase()) {
+      return { ok: false, error: `${p.name} already lives here. If that's you, enter your private code.` };
+    }
+    const others = [...this.players.values()].filter((q) => q.online && q !== p).length;
+    if (others >= MAX_ONLINE) return { ok: false, error: 'This world already has four players online.' };
+    if (!p) {
+      if (this.players.size >= 24) return { ok: false, error: 'This world has no room for new characters.' };
+      const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const bytes = crypto.getRandomValues(new Uint8Array(8));
+      p = {
+        id: this.nextId++, name, code: [...bytes].map((b) => letters[b % 32]).join(''), x: 0, y: 0, mined: 0,
+        online: true, goal: null, path: [], budget: 0, cooldown: 0, steps: 0,
+      };
+      this.players.set(p.id, p);
+      this.sendHome(p);
+    }
+    if (!p.online || others === 0) this.emit('joined', { id: p.id });
+    p.online = true;
+    this.changed.roster = true;
+    return { ok: true, player: p };
+  }
+  leave(p: Player) {
+    p.online = false; p.goal = null; p.path = [];
+    this.changed.roster = true;
+    this.emit('left', { id: p.id });
+  }
+  get online() { return [...this.players.values()].filter((p) => p.online); }
+
+  private sendHome(p: Player) {
+    const [hx, hy] = this.map.home, taken = this.online;
+    const spot = [[0, 0], [1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1]]
+      .find(([dx, dy]) => !taken.some((q) => q !== p && q.x === hx + dx && q.y === hy + dy)) ?? [0, 0];
+    p.x = hx + spot[0]; p.y = hy + spot[1];
+    p.goal = null; p.path = [];
+  }
+
+  /** Handles one message from a player. Anything malformed is ignored. */
+  command(p: Player, raw: unknown) {
+    if (!raw || typeof raw !== 'object') return;
+    const m = raw as Record<string, unknown>;
+    const id = Number.isInteger(m.id) ? (m.id as number) : -1;
+    switch (m.t) {
+      case 'walk':
+        if (Number.isInteger(m.x) && Number.isInteger(m.y) && inside(m.x as number, m.y as number)) {
+          this.setGoal(p, { t: 'walk', x: m.x as number, y: m.y as number });
+        }
+        break;
+      case 'use': if (this.nodes.get(id)?.alive) this.setGoal(p, { t: 'mine', id }); break;
+      case 'catch': if (this.creatures.has(id)) this.setGoal(p, { t: 'catch', id }); break;
+      case 'home': this.sendHome(p); this.emit('home', { id: p.id }); break;
+      case 'say': {
+        if (typeof m.text !== 'string') break;
+        const text = m.text.replace(/[\p{C}]/gu, ' ').trim().slice(0, 120);
+        if (!text) break;
+        this.emit('say', { id: p.id, text });
+        this.fire('player.speaks', { x: p.x, y: p.y, player: p }, 0);
+        break;
+      }
+      case 'rewrite': this.rewrite(p, m.slot, m.to); break;
+      case 'rollback': this.rollback(p, m.slot); break;
+    }
+  }
+
+  private rewrite(p: Player, key: unknown, to: unknown) {
+    const slot = typeof key === 'string' ? SLOTS.get(key) : undefined;
+    if (!slot || !Number.isInteger(to) || !slot.options[to as number] || this.laws[slot.key] === to) return;
+    const [tx, ty] = this.map.terminal;
+    if (dist(p, { x: tx, y: ty }) > TERMINAL_RANGE) return this.tell(p, 'Stand next to the Terminal to rewrite a law.');
+    const option = slot.options[to as number];
+    if (!canAfford(this.bank, option.cost)) return this.tell(p, 'The bank is short of ore for that.');
+    for (const o of ORES) this.bank[o] -= option.cost[o] ?? 0;
+    this.changed.bank = true;
+    (this.history[slot.key] ??= []).push(this.laws[slot.key]);
+    this.history[slot.key].splice(0, this.history[slot.key].length - 10);
+    this.applyLaw(p, slot.key, to as number, false);
+  }
+  private rollback(p: Player, key: unknown) {
+    const slot = typeof key === 'string' ? SLOTS.get(key) : undefined;
+    if (!slot || this.laws[slot.key] === slot.initial && !this.history[slot.key]?.length) return;
+    this.applyLaw(p, slot.key, this.history[slot.key]?.pop() ?? slot.initial, true);
+  }
+  private applyLaw(p: Player, slot: string, to: number, undo: boolean) {
+    this.laws[slot] = to;
+    if (this.flicker?.slot === slot) this.flicker = null;
+    this.emit('law', { id: p.id, slot, to, undo });
+    this.lawsChanged();
+  }
+
+  private setGoal(p: Player, goal: Goal) {
+    p.goal = goal;
+    const { found } = this.repath(p);
+    if (!found) this.tell(p, goal.t === 'walk' ? "You can't get there. Not with these laws." : "You can't reach that. Not with these laws.");
+  }
+  private repath(p: Player) {
+    const g = p.goal!;
+    let r: { found: boolean; path: [number, number][] };
+    if (g.t === 'walk') r = this.findPath(p, (x, y) => x === g.x && y === g.y, g);
+    else {
+      const target = g.t === 'mine' ? this.nodes.get(g.id) : this.creatures.get(g.id);
+      if (!target) { p.goal = null; p.path = []; return { found: true, path: [] }; }
+      r = this.findPath(p, (x, y) => this.inReach(x, y, target), target);
+      if (!r.found) p.goal = { t: 'walk', x: target.x, y: target.y };
+    }
+    p.path = r.path;
+    return r;
+  }
+
+  // ---- Time ---------------------------------------------------------------
+
+  step() {
+    this.tick++;
+    this.actionsThisTick = 0;
+    this.advanceClock();
+    const due = this.queue.filter((q) => q.at <= this.tick);
+    this.queue = this.queue.filter((q) => q.at > this.tick);
+    for (const q of due) this.act(q.action, q.ctx, q.depth);
+    for (const p of this.online) { this.movePlayer(p); this.work(p); }
+    this.checkTouches();
+    this.regrow();
+    this.glitch();
+  }
+
+  private advanceClock() {
+    const before = this.clock;
+    this.clock = (this.clock + this.law<number>('time')) % DAY;
+    if (before < DAY / 2 && this.clock >= DAY / 2 && this.law<number>('suns') > 0) {
+      for (const p of this.online) this.fire('sun.sets', { x: p.x, y: p.y, player: p }, 0);
+    }
+  }
+
+  private movePlayer(p: Player) {
+    if (!p.path.length) { p.budget = 0; return; }
+    p.budget = Math.min(4, p.budget + this.law<number>('speed') * (this.law<number>('gravity') > 1 ? 0.75 : 1));
+    while (p.budget >= 1 && p.path.length) {
+      const [nx, ny] = p.path[0];
+      if (dist(p, { x: nx, y: ny }) !== 1 || !this.canStep(p.x, p.y, nx, ny)) {
+        if (p.goal) this.repath(p); else p.path = [];
+        return;
+      }
+      p.path.shift(); p.x = nx; p.y = ny; p.budget--;
+      if (++p.steps % 5 === 0) {
+        this.fire('player.steps', { x: nx, y: ny, player: p }, 0);
+      }
+    }
+  }
+
+  private work(p: Player) {
+    if (p.cooldown > 0) p.cooldown--;
+    if (p.goal?.t === 'walk' && !p.path.length) p.goal = null;
+    if (!p.goal || p.goal.t === 'walk') return;
+    const g = p.goal;
+    const target = g.t === 'mine' ? this.nodes.get(g.id) : this.creatures.get(g.id);
+    if (!target || (g.t === 'mine' && !(target as GameNode).alive)) {
+      if (g.t === 'mine' && target) this.mineNext(p, target as GameNode); else { p.goal = null; p.path = []; }
+      return;
+    }
+    if (!this.inReach(p.x, p.y, target)) {
+      // Creatures wander, so keep following them.
+      if (!p.path.length || (g.t === 'catch' && this.tick % 3 === 0)) this.repath(p);
+      return;
+    }
+    p.path = [];
+    if (p.cooldown > 0) return;
+    p.cooldown = 2;
+    if (g.t === 'catch') {
+      this.creatures.delete(g.id);
+      this.gain(p, 'glitch', 1, target.x, target.y);
+      this.emit('caught', { id: p.id, x: target.x, y: target.y });
+      p.goal = null;
+      return;
+    }
+    const n = target as GameNode;
+    n.hp -= this.hitPower() / (this.law<number>('hardness') * TOUGH[n.kind]);
+    this.emit('hit', { id: p.id, node: n.id });
+    if (n.hp <= 0.001) { this.breakNode(n, p, 0); this.mineNext(p, n); }
+  }
+  private hitPower() {
+    const size = this.law<number>('size');
+    return (size >= 4 ? 4 : size >= 2 ? 2 : 1) * (this.law<number>('gravity') > 1 ? 2 : 1);
+  }
+  /** Carry on with the nearest rock of the same kind, so mining isn't a clicking test. */
+  private mineNext(p: Player, last: GameNode) {
+    if (p.goal?.t !== 'mine') return;
+    const near = [...this.nodes.values()]
+      .filter((n) => n.alive && n.kind === last.kind && dist(n, p) <= 6)
+      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y)).slice(0, 3);
+    for (const n of near) {
+      const r = this.findPath(p, (x, y) => this.inReach(x, y, n));
+      if (r.found && r.path.length <= 10) { p.goal = { t: 'mine', id: n.id }; p.path = r.path; return; }
+    }
+    p.goal = null; p.path = [];
+  }
+
+  private gain(p: Player, ore: Ore, amount: number, x: number, y: number) {
+    this.bank[ore] = Math.min(9999, this.bank[ore] + amount);
+    p.mined += amount;
+    this.changed.bank = true; this.changed.roster = true;
+    this.emit('gain', { id: p.id, ore, amount, x, y });
+  }
+  private breakNode(n: GameNode, p: Player, depth: number) {
+    const tree = n.kind === 'tree';
+    const amount = this.law<number>('yield') * (this.law<number>('hardness') > 3 ? 4 : 1)
+      * (tree && this.law('trees') === 'sideways' ? 2 : 1);
+    this.gain(p, tree ? 'wood' : n.kind as Ore, amount, n.x, n.y);
+    this.deplete(n);
+    this.fire(tree ? 'tree.cut' : 'rock.mined', { x: n.x, y: n.y, player: p, kind: n.kind }, depth);
+  }
+
+  // ---- Rocks and trees ----------------------------------------------------
+
+  private addNode(kind: NodeKind, x: number, y: number, temp: boolean) {
+    if (this.nodes.size >= MAX_NODES || this.nodeAt.has(at(x, y))) return null;
+    const n: GameNode = { id: this.nextId++, kind, x, y, alive: true, hp: 1, wait: 0, temp };
+    this.nodes.set(n.id, n); this.nodeAt.set(at(x, y), n); this.changedNodes.add(n.id);
+    return n;
+  }
+  private deplete(n: GameNode) {
+    if (n.temp) {
+      this.nodes.delete(n.id); this.nodeAt.delete(at(n.x, n.y));
+      this.changedNodes.delete(n.id); this.removedNodes.push(n.id);
+      n.alive = false;
+      return;
+    }
+    n.alive = false; n.hp = 1; n.wait = REGROW[n.kind];
+    this.changedNodes.add(n.id);
+  }
+  private revive(n: GameNode) {
+    if (this.online.some((p) => p.x === n.x && p.y === n.y)) return;
+    n.alive = true; n.hp = 1; n.wait = 0;
+    this.changedNodes.add(n.id);
+  }
+  private regrow() {
+    const time = this.law<number>('time'), suns = this.law<number>('suns');
+    for (const n of this.nodes.values()) {
+      if (n.alive) continue;
+      const pace = n.kind === 'tree' ? Math.max(0.25, suns) : n.kind === 'crystal' && suns === 0 ? 4 : 1;
+      n.wait -= time * pace;
+      if (n.wait <= 0) this.revive(n);
+    }
+    if (this.law('trees') === 'everywhere' && this.tick % Math.max(4, Math.round(24 / time)) === 0) {
+      const trees = [...this.nodes.values()].filter((n) => n.kind === 'tree' && n.alive);
+      if (trees.length && trees.length < 160) {
+        const t = trees[Math.floor(this.rng() * trees.length)], spot = this.freeTile(t.x, t.y);
+        if (spot) this.addNode('tree', ...spot, true);
+      }
+    }
+  }
+
+  // ---- Rules --------------------------------------------------------------
+
+  private fire(trigger: string, ctx: Context, depth: number) {
+    if (depth >= MAX_CHAIN) return;
+    for (const r of RULE_IDS) {
+      if (this.law(`${r}.when`) !== trigger) continue;
+      const action = this.law<string>(`${r}.do`);
+      if (action !== 'nothing' && this.queue.length < MAX_QUEUE) this.queue.push({ action, ctx, depth, at: this.tick + 1 });
+    }
+  }
+
+  act(action: string, ctx: Context, depth: number) {
+    if (this.actionsThisTick >= MAX_ACTIONS) return;
+    this.actionsThisTick++;
+    const { x, y, player } = ctx;
+    const near = (r: number) => [...this.nodes.values()].filter((n) => dist(n, { x, y }) <= r);
+    switch (action) {
+      case 'grow_tree': case 'duplicate_rock': {
+        const spot = this.freeTile(x, y);
+        const kind = action === 'grow_tree' ? 'tree' : ctx.kind && ctx.kind !== 'tree' ? ctx.kind : 'copper';
+        if (spot) this.addNode(kind, ...spot, true);
+        break;
+      }
+      case 'explode':
+        for (const n of near(1)) if (n.alive) this.breakNode(n, player, depth + 1);
+        break;
+      case 'rewind_rocks':
+        for (const n of near(4)) if (!n.alive) this.revive(n);
+        break;
+      case 'rain_ore':
+        for (let i = 0; i < 2; i++) {
+          const r = this.rng();
+          this.gain(player, r < 0.08 ? 'crystal' : r < 0.45 ? 'iron' : 'copper', 1, x, y);
+        }
+        break;
+      case 'transmute_rock': {
+        const rocks = near(3).filter((n) => n.kind !== 'tree')
+          .sort((a, b) => dist(a, { x, y }) - dist(b, { x, y }));
+        if (rocks[0]) { rocks[0].kind = RARER[rocks[0].kind]!; this.changedNodes.add(rocks[0].id); }
+        break;
+      }
+      case 'launch_player':
+        for (let i = 0; i < 40; i++) {
+          const nx = x + Math.round((this.rng() - 0.5) * 18), ny = y + Math.round((this.rng() - 0.5) * 18);
+          if (!this.standable(nx, ny) || this.blocked(nx, ny) || dist({ x: nx, y: ny }, player) < 3) continue;
+          player.x = nx; player.y = ny; player.goal = null; player.path = [];
+          this.emit('launch', { id: player.id });
+          break;
+        }
+        break;
+      case 'swap_players': {
+        const others = this.online.filter((q) => q !== player);
+        const o = ctx.other?.online ? ctx.other : others[Math.floor(this.rng() * others.length)];
+        if (!o) break;
+        [player.x, player.y, o.x, o.y] = [o.x, o.y, player.x, player.y];
+        for (const q of [player, o]) { q.goal = null; q.path = []; this.emit('launch', { id: q.id }); }
+        break;
+      }
+    }
+    this.emit('rule', { action, x, y });
+  }
+
+  private checkTouches() {
+    const now = new Set<string>(), all = this.online;
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j], key = `${a.id}:${b.id}`;
+      if (dist(a, b) > 1) continue;
+      now.add(key);
+      if (!this.touching.has(key)) this.fire('player.touches', { x: a.x, y: a.y, player: a, other: b }, 0);
+    }
+    this.touching = now;
+  }
+
+  // ---- Instability --------------------------------------------------------
+
+  private glitch() {
+    const chaos = this.instability / 100;
+    if (this.rng() < chaos * 0.15) this.driftSomething();
+    if (chaos >= 0.12 && this.creatures.size < Math.ceil(chaos * 5) && this.rng() < 0.01 + chaos * 0.02) {
+      const all = [...this.nodes.values()].filter((n) => n.kind === 'copper' || n.kind === 'iron' || n.kind === 'tree');
+      const n = all[Math.floor(this.rng() * all.length)], spot = n && this.freeTile(n.x, n.y);
+      if (spot) { const id = this.nextId++; this.creatures.set(id, { id, x: spot[0], y: spot[1], life: 300 }); }
+    }
+    for (const c of this.creatures.values()) {
+      if (--c.life <= 0 || !this.standable(c.x, c.y)) { this.creatures.delete(c.id); continue; }
+      if (this.tick % 3) continue;
+      const [dx, dy] = AROUND[Math.floor(this.rng() * 8)];
+      if (this.canStep(c.x, c.y, c.x + dx, c.y + dy)) { c.x += dx; c.y += dy; }
+      const food = this.nodeAt.get(at(c.x + dx, c.y + dy));
+      if (food?.alive && food.kind !== 'tree' && this.rng() < 0.15) {
+        this.emit('eaten', { x: food.x, y: food.y });
+        this.deplete(food);
+      }
+    }
+    if (this.flicker && (this.tick >= this.flicker.until || chaos < 0.6)) { this.flicker = null; this.changed.laws = true; }
+    if (!this.flicker && chaos >= 0.6 && this.rng() < 0.004) {
+      const slot = ['gravity', 'time', 'speed', 'size', 'suns'][Math.floor(this.rng() * 5)];
+      const to = Math.floor(this.rng() * SLOTS.get(slot)!.options.length);
+      if (to !== this.laws[slot]) {
+        this.flicker = { slot, to, until: this.tick + 25 };
+        this.changed.laws = true;
+        this.emit('flicker', { slot, to });
+      }
+    }
+  }
+  private driftSomething() {
+    const all = [...this.nodes.values()].filter((n) => n.alive);
+    const n = all[Math.floor(this.rng() * all.length)], spot = n && this.freeTile(n.x, n.y);
+    if (!spot) return;
+    this.nodeAt.delete(at(n.x, n.y));
+    [n.x, n.y] = spot;
+    this.nodeAt.set(at(n.x, n.y), n);
+    this.changedNodes.add(n.id);
+  }
+
+  // ---- Talking to browsers ------------------------------------------------
+
+  private emit(e: string, data: Record<string, unknown> = {}) {
+    if (this.events.length < 300) this.events.push({ e, ...data });
+  }
+  private tell(p: Player, text: string) { this.emit('tell', { to: p.id, text }); }
+  private row = (n: GameNode): NodeRow => [n.id, n.kind, n.x, n.y, n.alive ? 1 : 0];
+  private positions = () => this.online.map((p): [number, number, number, 0 | 1] =>
+    [p.id, p.x, p.y, p.goal?.t === 'mine' && !p.path.length ? 1 : 0]);
+  private creatureRows = () => [...this.creatures.values()].map((c): [number, number, number] => [c.id, c.x, c.y]);
+  private roster = (): Roster => [...this.players.values()].map(({ id, name, online, mined }) => ({ id, name, online, mined }));
+  private lawView = (): LawView => ({
+    laws: this.laws,
+    active: this.flicker ? { ...this.laws, [this.flicker.slot]: this.flicker.to } : this.laws,
+    undo: [...SLOTS.values()].filter((s) => this.laws[s.key] !== s.initial || this.history[s.key]?.length).map((s) => s.key),
+    chaos: this.instability,
+  });
+
+  welcome(p: Player): Welcome {
+    return {
+      t: 'welcome', you: p.id, code: p.code, seed: this.map.seed, c: this.clock, nodes: [...this.nodes.values()].map(this.row),
+      bank: this.bank, law: this.lawView(), who: this.roster(), p: this.positions(), m: this.creatureRows(),
+    };
+  }
+  /** Everything that changed since the last call. */
+  delta(): Delta {
+    const d: Delta = { t: 's', k: this.tick, c: this.clock, p: this.positions(), m: this.creatureRows() };
+    if (this.changedNodes.size) d.n = [...this.changedNodes].map((id) => this.row(this.nodes.get(id)!));
+    if (this.removedNodes.length) d.r = this.removedNodes;
+    if (this.changed.bank) d.b = { ...this.bank };
+    if (this.changed.laws) d.l = this.lawView();
+    if (this.changed.roster) d.who = this.roster();
+    if (this.events.length) d.e = this.events;
+    this.changedNodes.clear(); this.removedNodes = []; this.events = [];
+    this.changed = { bank: false, laws: false, roster: false };
+    return d;
+  }
+
+  // ---- Saving -------------------------------------------------------------
+
+  save() {
+    return {
+      v: 1, seed: this.map.seed, tick: this.tick, clock: this.clock, nextId: this.nextId,
+      bank: this.bank, laws: this.laws, history: this.history,
+      nodes: [...this.nodes.values()],
+      players: [...this.players.values()].map(({ id, name, code, x, y, mined }) => ({ id, name, code, x, y, mined })),
+    };
+  }
+  static load(s: ReturnType<World['save']>, rng?: () => number): World {
+    const w = new World(s.seed, rng);
+    w.tick = s.tick; w.clock = s.clock; w.nextId = s.nextId;
+    for (const o of ORES) w.bank[o] = s.bank?.[o] ?? 0;
+    // Laws may have been added or removed since this world was saved.
+    for (const [key, slot] of SLOTS) {
+      if (slot.options[s.laws?.[key]]) w.laws[key] = s.laws[key];
+      const past = s.history?.[key]?.filter((i) => slot.options[i]);
+      if (past?.length) w.history[key] = past;
+    }
+    w.nodes.clear(); w.nodeAt.clear(); w.changedNodes.clear();
+    for (const n of s.nodes) { w.nodes.set(n.id, { ...n }); w.nodeAt.set(at(n.x, n.y), w.nodes.get(n.id)!); }
+    for (const p of s.players) {
+      w.players.set(p.id, { ...p, online: false, goal: null, path: [], budget: 0, cooldown: 0, steps: 0 });
+    }
+    w.lawsChanged();
+    return w;
+  }
+}
