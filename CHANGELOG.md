@@ -8,7 +8,9 @@ people playing: what's different for them, and anything a developer must know.
 
 - The Ascent, a new game being built (not playable yet): matter and seeded
   universes of gas clouds, bodies that grow step by step, and a scripted Mind
-  that reads prayers. Beings can fly through clouds and gather from them.
+  that reads prayers. Beings can fly through clouds and gather from them,
+  then pray: offerings are destroyed and grow their bodies, and the Mind grows
+  curious, then willful.
 - Walking into deep water drowns you (back to the village, your mined tally at
   zero), unless water is ice or gravity is off. Hovering over deep water warns
   you. A law that makes water safe while someone is sinking rescues them. PROTOCOL 5.

@@ -104,6 +104,7 @@ parameter properties, namespaces) aren't allowed.
 | `test/ascent-body.test.ts` | The Ascent: step costs, progress adding up and carrying over, checked looks |
 | `test/ascent-mind.test.ts` | The Ascent: reading prayers, stages, tastes, twists, checking decisions |
 | `test/ascent-universe.test.ts` | The Ascent: joining, flying, staying inside, gathering, clouds refilling, messages |
+| `test/ascent-prayer.test.ts` | The Ascent: offerings taken and never lost, closeness, refusals, slow or failing Minds, stages, signs, twists |
 | `test/seeds.ts` | Checks that islands are playable. Used by the four files below |
 | `test/seeds-1.test.ts` | Islands from seeds 1 to 50 (split up so they run in parallel) |
 | `test/seeds-2.test.ts` | The next batch of seeds |

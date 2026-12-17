@@ -2,20 +2,31 @@
 // through a universe of gas clouds, gather matter, and pray to the Mind. The
 // server owns one Universe per group of friends and calls step() every tick.
 
-import { generateSpace, spawnPoint, clampToSpace } from './space.ts';
+import { generateSpace, spawnPoint, clampToSpace, closeness } from './space.ts';
 import type { Cloud } from './space.ts';
-import { MATTER, emptyHoldings } from './matter.ts';
+import { MATTER, ENERGY, emptyHoldings, isMatter } from './matter.ts';
 import type { Holdings, Matter } from './matter.ts';
-import { newBody, newLooks, stats } from './body.ts';
+import { DIRECTIONS, STEPS, newBody, newLooks, stats, stepCost, addProgress, cleanLooks } from './body.ts';
 import type { Body, Looks, Progress } from './body.ts';
-import { ScriptedMind, newMindState, stageOf, favoured } from './mind.ts';
-import type { Mind, MindState } from './mind.ts';
+import { ScriptedMind, newMindState, stageOf, favoured, mindHue, checkDecision } from './mind.ts';
+import type { Decision, Mind, MindRequest, MindState } from './mind.ts';
 import type { GameEvent } from '../world.ts';
 
 /** Raise this when browsers and the server must change together. */
 export const ASCENT_PROTOCOL = 1;
 export const MAX_ONLINE = 4;
 const MAX_BEINGS = 24, MAX_ACTIONS = 40, REGROW_EVERY = 10;
+/** A prayer takes this long to reach the Mind, and a being waits this long after an answer. */
+export const TRAVEL_TICKS = 4, PRAY_COOLDOWN = 5;
+export const MAX_PRAYER = 200;
+const SIGN_EVERY = 200, TWIST_SHARE = 0.2, TWIST_HUE = 30;
+
+export interface Pending {
+  id: number; request: MindRequest; due: number;
+  /** Set once the Mind has been asked; `null` means it failed. */
+  answer?: unknown;
+  asked?: boolean;
+}
 
 export type Vec = [number, number, number];
 export interface Being {
@@ -37,6 +48,11 @@ export interface ADelta { t: 's'; k: number; p: APos[]; c?: [number, number][]; 
 export type AJoin = { ok: true; player: Being } | { ok: false; error: string };
 
 const round = (n: number) => Math.round(n * 100) / 100;
+/** Turns hue `from` up to `by` degrees toward `to`, the short way round. */
+const nudge = (from: number, to: number, by: number) => {
+  const diff = ((to - from + 540) % 360) - 180;
+  return Math.round((from + Math.sign(diff) * Math.min(by, Math.abs(diff)) + 360) % 360);
+};
 const sum = (h: Holdings) => MATTER.reduce((s, m) => s + h[m], 0);
 
 /** One tick of flying. Exported so browsers can predict their own movement. */
@@ -52,6 +68,7 @@ export class Universe {
   clouds: Cloud[];
   beings = new Map<number, Being>();
   state: MindState = newMindState();
+  pending: Pending[] = [];
   protected nextId = 1;
   protected events: GameEvent[] = [];
   protected changedClouds = new Set<number>();
@@ -105,6 +122,7 @@ export class Universe {
     const m = raw as Record<string, unknown>;
     switch (m.t) {
       case 'move': this.move(b, m.d, m.yaw); break;
+      case 'pray': this.pray(b, m.text, m.give); break;
       case 'say': {
         if (typeof m.text !== 'string') break;
         const text = m.text.replace(/[\p{C}]/gu, ' ').trim().slice(0, 120);
@@ -122,6 +140,103 @@ export class Universe {
     b.yaw = ((yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   }
 
+  // ---- Prayers -----------------------------------------------------------------
+
+  private pray(b: Being, rawText: unknown, rawGive: unknown) {
+    if (typeof rawText !== 'string') return;
+    const text = rawText.replace(/[\p{C}]/gu, ' ').trim();
+    if (text.length > MAX_PRAYER) return this.tell(b, `That prayer is too long. Keep it under ${MAX_PRAYER} letters.`);
+    if (b.cooldown > 0 || this.pending.some((p) => p.id === b.id)) return this.tell(b, 'The Mind is still taking your last offering.');
+    const give = this.readGive(b, rawGive);
+    if (typeof give === 'string') return this.tell(b, give);
+
+    const near = closeness(b.x, b.y, b.z), fav = favoured(this.state), sign = this.signNow();
+    let value = 0;
+    for (const m of Object.keys(give) as Matter[]) {
+      b.held[m] -= give[m]!;
+      value += give[m]! * ENERGY[m] * near * (m === fav ? 1.5 : 1) * (m === sign ? 2 : 1);
+    }
+    value = Math.round(value * 100) / 100;
+    const menu = DIRECTIONS.filter((d) => b.body[d] < STEPS[d].max).map((d) => ({ direction: d, level: b.body[d] + 1, cost: stepCost(d, b.body[d] + 1) }));
+    const request: MindRequest = {
+      text, give, value, body: { ...b.body }, looks: { ...b.looks }, state: structuredClone(this.state), menu, roll: this.rng(),
+    };
+    this.pending.push({ id: b.id, request, due: this.tick + TRAVEL_TICKS });
+    this.emit('prayed', { id: b.id, value });
+    this.emit('held', { to: b.id, held: { ...b.held } });
+  }
+
+  /** What a player offers, or what's wrong with it. Nothing is taken until it all checks out. */
+  private readGive(b: Being, raw: unknown): Partial<Holdings> | string {
+    if (!raw || typeof raw !== 'object' || Object.getPrototypeOf(raw) !== Object.prototype) return 'Choose what to offer first.';
+    const give: Partial<Holdings> = {};
+    let any = false;
+    for (const [k, v] of Object.entries(raw)) {
+      if (!isMatter(k) || typeof v !== 'number' || !Number.isInteger(v) || v < 0) return 'Choose what to offer first.';
+      if (v > b.held[k]) return "You're holding less than that.";
+      if (v > 0) { give[k] = v; any = true; }
+    }
+    return any ? give : 'Choose what to offer first.';
+  }
+
+  private signNow(): Matter | null { return this.state.sign && this.tick < this.state.signUntil ? this.state.sign : null; }
+
+  /** Asks the Mind about prayers that have arrived, and acts on answers that are in. */
+  private answerPrayers() {
+    for (const p of this.pending) {
+      if (p.asked || p.due > this.tick) continue;
+      p.asked = true;
+      try {
+        const answer = this.mind.decide(p.request);
+        if (answer instanceof Promise) answer.then((d) => { p.answer = d ?? null; }, () => { p.answer = null; });
+        else p.answer = answer ?? null;
+      } catch { p.answer = null; }
+    }
+    const ready = this.pending.filter((p) => p.answer !== undefined);
+    if (!ready.length) return;
+    this.pending = this.pending.filter((p) => p.answer === undefined);
+    for (const p of ready) this.grant(p);
+  }
+
+  private grant(p: Pending) {
+    const b = this.beings.get(p.id);
+    if (!b) return;
+    const r = p.request;
+    const d: Decision = checkDecision(p.answer) ?? new ScriptedMind().decide(r);
+    const stageBefore = stageOf(this.state.total), fav = favoured(this.state);
+    const gained = addProgress(b.body, b.progress, d.direction, r.value);
+    b.looks = cleanLooks(d.looks, b.looks);
+    if (d.twist) {
+      gained.push(...addProgress(b.body, b.progress, 'glow', Math.round(r.value * TWIST_SHARE * 100) / 100));
+      b.looks.hue = nudge(b.looks.hue, mindHue(this.state), TWIST_HUE);
+    }
+    // One announcement per level gained, numbered from the level each direction started at.
+    const seen: Progress = {};
+    for (const g of gained) {
+      seen[g] = (seen[g] ?? 0) + 1;
+      const first = b.body[g] - gained.filter((x) => x === g).length;
+      this.emit('granted', { id: b.id, direction: g, level: first + seen[g]! });
+    }
+
+    for (const m of Object.keys(r.give) as Matter[]) this.state.fed[m] += r.give[m]! * ENERGY[m];
+    this.state.total += r.value;
+    this.state.asked[d.direction] += r.value;
+    const pleased = fav !== null && (r.give[fav] ?? 0) > 0;
+    this.state.mood = Math.max(-1, Math.min(1, this.state.mood + (pleased ? 0.1 : -0.05)));
+    const stage = stageOf(this.state.total);
+    if (stage !== stageBefore) this.emit('stage', { stage });
+    b.cooldown = PRAY_COOLDOWN;
+    this.changed.beings = true; this.changed.mind = true;
+  }
+
+  private signs() {
+    if (stageOf(this.state.total) < 3 || this.tick % SIGN_EVERY !== 0) return;
+    const matter = MATTER[Math.floor(this.rng() * MATTER.length)];
+    this.state.sign = matter; this.state.signUntil = this.tick + SIGN_EVERY;
+    this.emit('sign', { matter });
+    this.changed.mind = true;
+  }
+
   // ---- Time -------------------------------------------------------------------
 
   step() {
@@ -135,6 +250,10 @@ export class Universe {
       this.gather(b, s.gather, s.hold, s.pullReach);
     }
     if (this.tick % REGROW_EVERY === 0) this.regrow();
+    this.answerPrayers();
+    this.signs();
+    // Its mood settles back toward calm between offerings.
+    this.state.mood = Math.sign(this.state.mood) * Math.max(0, Math.abs(this.state.mood) - 0.01);
   }
 
   private gather(b: Being, rate: number, hold: number, reach: number) {
