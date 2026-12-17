@@ -324,7 +324,7 @@ export class World {
     const g = p.goal;
     const target = g.t === 'mine' ? this.nodes.get(g.id) : this.creatures.get(g.id);
     if (!target || (g.t === 'mine' && !(target as GameNode).alive)) {
-      if (g.t === 'mine' && target) this.mineNext(p, target as GameNode); else { p.goal = null; p.path = []; }
+      p.goal = null; p.path = [];
       return;
     }
     if (!this.inReach(p.x, p.y, target)) {
@@ -345,23 +345,15 @@ export class World {
     const n = target as GameNode;
     n.hp -= this.hitPower() / (this.law<number>('hardness') * TOUGH[n.kind]);
     this.emit('hit', { id: p.id, node: n.id });
-    if (n.hp <= 0.001) { this.breakNode(n, p, 0); this.mineNext(p, n); }
+    if (n.hp <= 0.001) {
+      // One click, one rock. Choosing the next is up to the player.
+      p.goal = null;
+      this.breakNode(n, p, 0);
+    }
   }
   private hitPower() {
     const size = this.law<number>('size');
     return (size >= 4 ? 4 : size >= 2 ? 2 : 1) * (this.law<number>('gravity') > 1 ? 2 : 1);
-  }
-  /** Carry on with the nearest rock of the same kind, so mining isn't a clicking test. */
-  private mineNext(p: Player, last: GameNode) {
-    if (p.goal?.t !== 'mine') return;
-    const near = [...this.nodes.values()]
-      .filter((n) => n.alive && n.kind === last.kind && dist(n, p) <= 6)
-      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y)).slice(0, 3);
-    for (const n of near) {
-      const r = this.findPath(p, (x, y) => this.inReach(x, y, n));
-      if (r.found && r.path.length <= 10) { p.goal = { t: 'mine', id: n.id }; p.path = r.path; return; }
-    }
-    p.goal = null; p.path = [];
   }
 
   private gain(p: Player, ore: Ore, amount: number, x: number, y: number) {

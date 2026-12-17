@@ -25,6 +25,27 @@ test('a player walks, mines and fills the shared bank', () => {
   assert.equal(p.mined, w.bank.copper);
 });
 
+test('one click mines one rock or tree, then the player stops', () => {
+  for (const kind of ['copper', 'tree']) {
+    const w = make(), p = join(w, 'Ada'), first = node(w, kind);
+    w.command(p, { t: 'use', id: first.id });
+    run(w, 80);
+    assert.equal(p.mined, 1, kind);
+    assert.equal(p.goal, null);
+    const stopped = [p.x, p.y];
+    run(w, 60);
+    assert.deepEqual([p.mined, p.x, p.y], [1, ...stopped], `${kind}: no more without a click`);
+  }
+  // Someone else gets there first: stop, don't pick another.
+  const w = make(), p = join(w, 'Ada'), rock = node(w, 'copper');
+  w.command(p, { t: 'use', id: rock.id });
+  run(w, 2);
+  rock.alive = false; rock.wait = 999;
+  run(w, 60);
+  assert.equal(p.mined, 0);
+  assert.equal(p.goal, null);
+});
+
 test('rewriting needs the Terminal and the ore, and is charged once', () => {
   const w = make(), a = join(w, 'Ada'), b = join(w, 'Bo');
   const cmd = { t: 'rewrite', slot: 'gravity', to: index('gravity', 0.3) };
