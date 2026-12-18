@@ -10,7 +10,7 @@ import { lineText, oreChip } from './lawlist.ts';
 import { Terminal } from './terminal.ts';
 import { at, T } from '../shared/map.ts';
 import { h, colorOf, ORE_COLOR } from './dom.ts';
-import { roomFrom, universeFrom } from './room.ts';
+import { roomFrom, universeFrom, placeFrom } from './room.ts';
 import { startUniverse } from './ascent/app.ts';
 
 const ui = document.getElementById('ui')!;
@@ -35,23 +35,23 @@ function frontPage() {
     location.href = `/u/${id}`;
   };
   const mine = store.get<{ id: string; name: string; at: number }[]>('worlds', []);
-  const link = h('input', { id: 'link', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Paste the link or world code' });
-  const wrong = h('p', { class: 'error', role: 'alert', hidden: true }, "That isn't a world link. It should end in /w/ and ten letters or numbers.");
+  const link = h('input', { id: 'link', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Paste the link they sent you' });
+  const wrong = h('p', { class: 'error', role: 'alert', hidden: true }, "That isn't a link to a world or universe. It should end in /w/ or /u/ and ten letters or numbers.");
   const join = (e: Event) => {
     e.preventDefault();
-    const id = roomFrom(link.value);
-    wrong.hidden = !!id;
-    if (id) location.href = `/w/${id}`; else link.focus();
+    const place = placeFrom(link.value);
+    wrong.hidden = !!place;
+    if (place) location.href = `/${place.kind === 'universe' ? 'u' : 'w'}/${place.id}`; else link.focus();
   };
   ui.replaceChildren(h('main', { class: 'front' },
     title(),
     h('p', { class: 'lead' }, 'A small island for four people. Mine it, then spend the ore on rewriting the code it runs on.'),
     h('pre', { 'aria-hidden': 'true' }, 'world.gravity = ', h('s', {}, '1.0'), ' ', h('mark', {}, '0.3'), '\nwhen rock.mined do ', h('s', {}, 'nothing'), ' ', h('mark', {}, 'explode')),
-    h('form', { onsubmit: join }, h('label', { for: 'link' }, "Join a friend's world"), link, wrong, h('button', { class: 'primary' }, 'Join')),
+    h('form', { onsubmit: join }, h('label', { for: 'link' }, "Join a friend's world or universe"), link, wrong, h('button', { class: 'primary' }, 'Join')),
     h('div', { class: 'start' }, h('p', {}, 'Only one of you needs to make a world. Everyone else joins it with the link.'),
       h('button', { class: 'link', onclick: start }, 'Make a new world')),
     h('div', { class: 'start' }, h('h2', {}, 'New, and early: The Ascent'),
-      h('p', {}, 'Start as a speck in a dark universe with your friends. Gather matter, pray to the Mind, and grow.'),
+      h('p', {}, 'Start as a speck in a dark universe with your friends. Gather matter, pray to the Mind, and grow. One of you makes the universe; everyone else joins with its link.'),
       h('button', { class: 'link', onclick: startUniverseHere }, 'Make a new universe')),
     mine.length > 0 && h('div', { class: 'worlds' }, h('h2', {}, 'Your worlds'),
       ...mine.slice(0, 6).map((w) => h('a', { href: `/w/${w.id}` }, `${w.name}'s world`, h('span', {}, new Date(w.at).toLocaleDateString())))),
