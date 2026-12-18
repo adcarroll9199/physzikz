@@ -107,10 +107,11 @@ export class Universe {
       const id = this.nextId++, [x, y, z] = spawnPoint(this.seed, id);
       b = {
         id, name, code: [...bytes].map((n) => letters[n % 32]).join(''), x, y, z, yaw: 0, dir: [0, 0, 0],
-        held: emptyHoldings(), body: newBody(), looks: newLooks(), progress: {}, online: true, cooldown: 0,
+        held: emptyHoldings(), body: newBody(), looks: newLooks(), progress: {}, online: false, cooldown: 0,
       };
       this.beings.set(id, b);
     }
+    // New beings start offline, so they're announced like anyone returning.
     if (!b.online || others === 0) this.emit('joined', { id: b.id });
     b.online = true;
     this.changed.beings = true;

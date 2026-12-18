@@ -498,3 +498,14 @@ test('nobody drowns from what others did to them', () => {
   assert.equal(p.deaths, 0);
   assert.notEqual(w.map.type[at(p.x, p.y)], T.water);
 });
+
+test('everyone hears when a brand-new character arrives while others are here', () => {
+  const w = new World(1, seeded(1));
+  const arrivals = () => (w.delta().e ?? []).filter((e) => e.e === 'joined').map((e) => e.id);
+  const a = w.join('Ada'); assert.ok(a.ok);
+  assert.deepEqual(arrivals(), [a.player.id]);
+  const b = w.join('Bo'); assert.ok(b.ok);
+  assert.deepEqual(arrivals(), [b.player.id]);
+  assert.ok(w.join('Bo', b.player.code).ok);
+  assert.deepEqual(arrivals(), [], 'opening a second tab is not a new arrival');
+});

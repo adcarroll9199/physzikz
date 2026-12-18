@@ -145,3 +145,18 @@ test('leaving stops a being where it is', () => {
   assert.equal(a.x, x);
   assert.equal(a.online, false);
 });
+
+test('everyone hears when someone arrives, new or returning, and when they leave', () => {
+  const u = make();
+  const arrivals = () => (u.delta().e ?? []).filter((e) => e.e === 'joined').map((e) => e.id);
+  const a = u.join('Ada'); assert.ok(a.ok);
+  assert.deepEqual(arrivals(), [a.player.id], 'the first arrival');
+  const b = u.join('Bo'); assert.ok(b.ok);
+  assert.deepEqual(arrivals(), [b.player.id], 'a brand-new being while someone is here');
+  u.leave(b.player);
+  u.delta();
+  assert.ok(u.join('Bo', b.player.code).ok);
+  assert.deepEqual(arrivals(), [b.player.id], 'coming back');
+  assert.ok(u.join('Bo', b.player.code).ok);
+  assert.deepEqual(arrivals(), [], 'opening a second tab is not a new arrival');
+});

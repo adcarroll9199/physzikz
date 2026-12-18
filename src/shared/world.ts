@@ -232,12 +232,13 @@ export class World {
       const bytes = crypto.getRandomValues(new Uint8Array(8));
       p = {
         id: this.nextId++, name, code: [...bytes].map((b) => letters[b % 32]).join(''), x: 0, y: 0, mined: 0,
-        online: true, goal: null, path: [], budget: 0, cooldown: 0, steps: 0,
+        online: false, goal: null, path: [], budget: 0, cooldown: 0, steps: 0,
         deaths: 0, fire: 0, ice: 0, safe: 0, sink: 0,
       };
       this.players.set(p.id, p);
       this.sendHome(p);
     }
+    // New characters start offline, so they're announced like anyone returning.
     if (!p.online || others === 0) this.emit('joined', { id: p.id });
     p.online = true;
     this.changed.roster = true;
