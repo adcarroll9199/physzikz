@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Connection, SILENCE_MS } from '../src/client/net.ts';
 import { PROTOCOL } from '../src/shared/world.ts';
-import { roomFrom, universeFrom } from '../src/client/room.ts';
+import { roomFrom, universeFrom, placeFrom } from '../src/client/room.ts';
 import { ASCENT_PROTOCOL } from '../src/shared/ascent/universe.ts';
 
 test('a pasted link, path or code finds the same world', () => {
@@ -63,4 +63,12 @@ test('a universe connection uses its own address and version', (t) => {
   sockets[0].onopen();
   assert.equal(sockets[0].url, 'wss://x/wsu/abcde12345');
   assert.equal(JSON.parse(sockets[0].sent[0]).v, ASCENT_PROTOCOL);
+});
+
+test('the join box takes an island or a universe link and knows which it is', () => {
+  assert.deepEqual(placeFrom('https://x.dev/u/abcde12345'), { kind: 'universe', id: 'abcde12345' });
+  assert.deepEqual(placeFrom('join me: x.dev/u/ABCDE12345/'), { kind: 'universe', id: 'abcde12345' });
+  assert.deepEqual(placeFrom('https://x.dev/w/abcde12345'), { kind: 'world', id: 'abcde12345' });
+  assert.deepEqual(placeFrom('abcde12345'), { kind: 'world', id: 'abcde12345' }, 'a bare code is an island, as before');
+  for (const text of ['', 'hello', '/u/short', 'https://x.dev/']) assert.equal(placeFrom(text), null, text);
 });

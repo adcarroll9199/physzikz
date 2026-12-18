@@ -6,6 +6,10 @@ people playing: what's different for them, and anything a developer must know.
 
 ## 2026-12-18
 
+- The Ascent: an Invite button in every universe shows its link (with Copy
+  link) and your private code. The front page's join box now takes universe
+  links as well as world links, so pasting a friend's /u/ link takes you to
+  their universe instead of doing nothing.
 - The Ascent: the Mind can now think. With an Anthropic API key set as a
   Cloudflare secret (see README), each prayer is read by Claude Haiku 5.5,
   which understands what you meant and chooses how you change. It stays

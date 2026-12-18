@@ -52,6 +52,9 @@ function play(room: string, who: { name: string; code?: string }) {
   const log = h('ul', { class: 'log', 'aria-live': 'polite' });
   const chatBox = h('input', { maxlength: 120, placeholder: 'Press Enter to talk', 'aria-label': 'Say something' });
   const prayButton = h('button', { class: 'primary pray-button', type: 'button' }, 'Pray');
+  const inviteButton = h('button', { class: 'invite-button', type: 'button' }, 'Invite');
+  const menu = h('dialog', { class: 'menu' });
+  let myCode = '';
   const hud = h('div', { class: 'ascent-hud' }, status, hint, lookHint,
     h('div', { class: 'panel stats' }, holding, mindLine, bodyLine),
     h('form', { class: 'chat', onsubmit: (e: Event) => {
@@ -60,8 +63,26 @@ function play(room: string, who: { name: string; code?: string }) {
       if (text) send({ t: 'say', text });
       chatBox.value = ''; chatBox.blur();
     } }, log, chatBox),
-    prayButton);
+    inviteButton, prayButton, menu);
   ui().replaceChildren(hud);
+  inviteButton.addEventListener('click', () => {
+    const link = `${location.origin}/u/${room}`;
+    const copy = h('button', { class: 'primary', type: 'button', onclick: async () => {
+      try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied'; }
+      catch { getSelection()?.selectAllChildren(menu.querySelector('output')!); }
+    } }, 'Copy link');
+    menu.replaceChildren(
+      h('h2', {}, 'Bring your friends'),
+      h('p', {}, 'Everyone needs to open this exact link to be in the same universe. Up to four of you can be here at once.'),
+      h('output', {}, link), copy,
+      h('h2', {}, 'Your private code'),
+      h('p', {}, `To come back as ${who.name} on another device, open the link there and enter your name with this code.`),
+      h('output', { class: 'big' }, myCode),
+      h('button', { class: 'link', type: 'button', onclick: () => menu.close() }, 'Close'));
+    flight?.pause();
+    menu.showModal();
+  });
+  menu.addEventListener('close', () => { if (flight) flight.enabled = true; });
 
   let me = 0, beings: BeingView[] = [], held: Holdings = emptyHoldings(), mind: MindView | null = null;
   let mine: Vec | null = null, server: Vec | null = null;
@@ -89,7 +110,7 @@ function play(room: string, who: { name: string; code?: string }) {
   chatBox.addEventListener('focus', () => typing(true));
   chatBox.addEventListener('blur', () => typing(false));
   addEventListener('keydown', (e) => {
-    if (prayer.isOpen || document.activeElement === chatBox || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (prayer.isOpen || menu.open || document.activeElement === chatBox || e.metaKey || e.ctrlKey || e.altKey) return;
     // Tab would otherwise move the page's focus around and leave the mouse stuck.
     if (e.code === 'KeyP' || e.key === 'Tab') { e.preventDefault(); prayer.open(); }
     if (e.key === 'Enter') { e.preventDefault(); chatBox.focus(); }
@@ -134,6 +155,7 @@ function play(room: string, who: { name: string; code?: string }) {
   net = new Connection<AWelcome, ADelta>(room, who, {
     welcome(m) {
       store.set(`universe:${room}`, { name: who.name, code: m.code });
+      myCode = m.code;
       me = m.you; beings = m.beings; held = m.held; mind = m.mind; mine = null;
       game.hidden = false;
       scene ??= new SpaceScene(game, m.seed);

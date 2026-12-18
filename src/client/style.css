@@ -139,3 +139,4 @@ h1, h2, b { font-weight: 500; }
 .prayer .worth { color: var(--amber); font-size: 14px; } .prayer .status-line { color: var(--bad); font-size: 13px; min-height: 1em; }
 .prayer .row { display: flex; gap: 14px; align-items: center; }
 .prayer button:disabled { opacity: 0.5; cursor: not-allowed; }
+.ascent-hud .invite-button { position: absolute; right: 90px; bottom: 14px; padding: 11px 16px; border-radius: 4px; background: rgba(20, 14, 32, 0.85); border: 1px solid var(--edge); }

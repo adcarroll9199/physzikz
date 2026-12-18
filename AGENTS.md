@@ -89,7 +89,7 @@ parameter properties, namespaces) aren't allowed.
 | `src/client/terminal.ts` | The pop-up Terminal window: prompt, prices as you type, commands |
 | `src/client/lawlist.ts` | The Terminal's Laws tab: click-to-choose laws, written rules, pay to undo |
 | `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated. Takes a path and version, so universes use it too |
-| `src/client/room.ts` | Finds the world code in a pasted link, and the universe code in a /u/ link |
+| `src/client/room.ts` | Finds the world code in a pasted link, the universe code in a /u/ link, and which of the two the join box was given |
 | `src/client/ascent/app.ts` | The Ascent in the browser: join page and the game screen |
 | `src/client/ascent/scene.ts` | The Ascent's drawing: gas clouds, stars, flashes and offerings dissolving (the Mind has no body), and creatures built from bodies and looks |
 | `src/client/ascent/controls.ts` | The Ascent's first-person flying: mouse look (taken back automatically after typing), W A S D, Space and Shift, mouse-wheel speed, predicted movement |
@@ -106,7 +106,7 @@ parameter properties, namespaces) aren't allowed.
 | `test/world.test.ts` | The game rules: mining, laws, rules, penalties, drowning, naming, saving |
 | `test/lawscript.test.ts` | The typed language: prices promised to players, mistakes, suggestions |
 | `test/playthrough.test.ts` | Simulated groups of 1 to 4 get from nothing to duplicating rocks |
-| `test/client.test.ts` | Pasted world and universe links, reconnecting a silent connection, universe connections |
+| `test/client.test.ts` | Pasted world and universe links, the join box telling them apart, reconnecting a silent connection, universe connections |
 | `test/ascent-space.test.ts` | The Ascent: universes from seeds, bounds, matter's worth |
 | `test/ascent-body.test.ts` | The Ascent: step costs, progress adding up and carrying over, checked looks |
 | `test/ascent-claude-mind.test.ts` | The Ascent: the Claude-backed Mind's fallbacks, daily allowance, prayer marking, and speaking only when asked |
