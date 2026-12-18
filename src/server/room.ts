@@ -6,7 +6,13 @@ import { DurableObject } from 'cloudflare:workers';
 import { TICK_MS } from '../shared/world.ts';
 import type { GameEvent } from '../shared/world.ts';
 
-export interface Env { WORLDS: DurableObjectNamespace; UNIVERSES: DurableObjectNamespace }
+export interface Env {
+  WORLDS: DurableObjectNamespace; UNIVERSES: DurableObjectNamespace;
+  /** Secret (`npx wrangler secret put ANTHROPIC_API_KEY`). Without it the Mind stays scripted. */
+  ANTHROPIC_API_KEY?: string;
+  /** How many prayers a day each universe may send to Claude. Optional; see AI_PRAYERS_PER_DAY in src/server/index.ts. */
+  AI_PRAYERS_PER_DAY?: string;
+}
 
 /** What a room needs from a game. */
 export interface Game<P> {

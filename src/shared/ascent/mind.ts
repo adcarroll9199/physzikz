@@ -1,7 +1,8 @@
 // The Mind that players pray to. The game asks a Mind for a decision through
-// the `Mind` interface; slice 1 answers with ScriptedMind, plain code that
-// reads prayers by their words. A Mind backed by a real AI can take its place
-// later, because whatever any Mind decides, the server checks before using it.
+// the `Mind` interface. ScriptedMind is plain code that reads prayers by their
+// words; on the server, ClaudeMind (src/server/claude-mind.ts) asks Claude and
+// falls back to ScriptedMind. Whatever any Mind decides, the server checks
+// before using it.
 
 import { MATTER, MATTER_COLOR, emptyHoldings } from './matter.ts';
 import type { Holdings, Matter } from './matter.ts';
@@ -63,7 +64,23 @@ export interface MindRequest {
   /** A number in [0, 1) the game rolled for this prayer, so chance stays repeatable. */
   roll: number;
 }
-export interface Decision { direction: Direction; looks?: Partial<Looks>; twist?: boolean }
+export interface Decision {
+  direction: Direction; looks?: Partial<Looks>; twist?: boolean;
+  /** A few words to the one praying. Kept only if the prayer asked the Mind to speak or help. */
+  words?: string;
+}
+
+/** The longest the Mind may speak, in letters. */
+export const MAX_WORDS = 160;
+
+/** Whether a prayer asks the Mind to speak or for its help. Only then may it answer in words. */
+export function asksToSpeak(text: string): boolean {
+  return /\b(speak|talk|say|says|said|answer|reply|respond|tell|words?|voice|hear|listen|help|helps|guide|advise|advice|teach|explain|why|how|what|who|where|when)\b|\?/i.test(text);
+}
+
+/** Words fit to show: no control characters, trimmed, and short. Empty if none. */
+export const cleanWords = (raw: unknown) => typeof raw === 'string'
+  ? raw.replace(/[\p{C}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_WORDS).trim() : '';
 export interface Mind { decide(r: MindRequest): Decision | Promise<Decision> }
 
 /** Accepts only what a Mind may decide; anything else is thrown away. */
@@ -80,6 +97,8 @@ export function checkDecision(d: unknown): Decision | null {
     out.looks = looks as Partial<Looks>;
   }
   if (o.twist) out.twist = true;
+  const words = cleanWords(o.words);
+  if (words) out.words = words;
   return out;
 }
 

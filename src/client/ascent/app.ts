@@ -118,6 +118,7 @@ function play(room: string, who: { name: string; code?: string }) {
   const onEvent = (e: GameEvent) => {
     if (e.e === 'held' && e.to === me) { held = e.held as Holdings; drawHud(); }
     else if (e.e === 'tell' && e.to === me) { prayer.isOpen ? prayer.tell(String(e.text)) : say(String(e.text), 'dim'); }
+    else if (e.e === 'spoke' && e.to === me) { say(`The Mind: ${String(e.text)}`, 'mind'); scene!.pulse('#f3d9ff'); }
     else if (e.e === 'say') say(`${nameOf(e.id as number)}: ${String(e.text)}`);
     else if (e.e === 'joined') say(`${nameOf(e.id as number)} is here`, 'dim');
     else if (e.e === 'left') say(`${nameOf(e.id as number)} drifted away`, 'dim');

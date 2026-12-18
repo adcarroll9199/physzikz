@@ -8,7 +8,7 @@ import { MATTER, ENERGY, emptyHoldings, isMatter } from './matter.ts';
 import type { Holdings, Matter } from './matter.ts';
 import { DIRECTIONS, STEPS, newBody, newLooks, stats, stepCost, addProgress, cleanLooks, cleanName } from './body.ts';
 import type { Body, Looks, Progress } from './body.ts';
-import { ScriptedMind, newMindState, stageOf, favoured, mindHue, checkDecision } from './mind.ts';
+import { ScriptedMind, newMindState, stageOf, favoured, mindHue, checkDecision, asksToSpeak } from './mind.ts';
 import type { Decision, Mind, MindRequest, MindState } from './mind.ts';
 import type { GameEvent } from '../world.ts';
 
@@ -233,6 +233,8 @@ export class Universe {
     this.state.mood = Math.max(-1, Math.min(1, this.state.mood + (pleased ? 0.1 : -0.05)));
     const stage = stageOf(this.state.total);
     if (stage !== stageBefore) this.emit('stage', { stage });
+    // The Mind is silent unless the prayer asked it to speak or for help, and then only the one praying hears.
+    if (d.words && asksToSpeak(r.text)) this.emit('spoke', { to: b.id, text: d.words });
     b.cooldown = PRAY_COOLDOWN;
     this.changed.beings = true; this.changed.mind = true;
   }

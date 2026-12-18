@@ -16,7 +16,27 @@ A second game lives in the same place. Press "Make a new universe" on the
 front page. You and up to three friends start as specks in a dark universe of
 gas clouds. Fly into clouds to gather matter, then press Tab or P to pray to
 the Mind, which is everywhere and nowhere: offer what you hold and say what you'd like to become. The Mind
-grows as it's fed, and changes your body in return, but never answers in words.
+grows as it's fed, and changes your body in return. It's silent, unless you
+make an offering and ask it to speak or to help.
+
+### Making the Mind think (optional)
+
+Without this the Mind reads prayers with simple word-matching. With it, each
+prayer goes to Claude (Haiku 5.5, about 3,000 prayers per US dollar), which
+understands what you meant.
+
+1. Make an account at https://console.anthropic.com, add a little credit under
+   Billing, and set a monthly spend limit there too (Settings, Limits).
+2. Under API keys, create a key. Copy it; it's shown once.
+3. On your computer: make a file called `.dev.vars` in this folder containing
+   `ANTHROPIC_API_KEY=` followed by the key. Git ignores this file, so it never
+   gets shared. Restart `npm run dev`.
+4. For the online game: run `npx wrangler secret put ANTHROPIC_API_KEY` and
+   paste the key when asked. It takes effect straight away.
+
+Never put the key anywhere else, and never send it to anyone. Each universe
+can send 200 prayers a day to Claude; after that the simple Mind takes over
+until the next day.
 
 ## Put it online
 

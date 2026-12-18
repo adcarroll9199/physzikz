@@ -6,6 +6,15 @@ people playing: what's different for them, and anything a developer must know.
 
 ## 2026-12-18
 
+- The Ascent: the Mind can now think. With an Anthropic API key set as a
+  Cloudflare secret (see README), each prayer is read by Claude Haiku 5.5,
+  which understands what you meant and chooses how you change. It stays
+  silent unless you make an offering and ask it to speak or help; then it
+  answers in a line or two that only you see. Without a key, after 200 such
+  prayers a day per universe, or if Claude is slow or down, the old
+  word-matching Mind answers, so no offering is ever lost. Adds the
+  `@anthropic-ai/sdk` package.
+
 - The Ascent: the Mind no longer has a body floating at the centre of space.
   It shows itself only through flashes, shining clouds and your offerings
   rising and dissolving into the dark. Offerings are now worth the same

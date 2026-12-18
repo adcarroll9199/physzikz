@@ -79,9 +79,10 @@ parameter properties, namespaces) aren't allowed.
 | `src/shared/ascent/matter.ts` | The Ascent: the kinds of matter, their energy and colours |
 | `src/shared/ascent/space.ts` | The Ascent: builds a universe of gas clouds from a seed, and its bounds |
 | `src/shared/ascent/body.ts` | The Ascent: body steps (directions), what they cost and do, looks, and progress that never loses an offering |
-| `src/shared/ascent/mind.ts` | The Ascent: the `Mind` interface, its stages and tastes, and `ScriptedMind`, which reads prayers by their words. A real AI can replace it later |
+| `src/shared/ascent/mind.ts` | The Ascent: the `Mind` interface, its stages and tastes, and `ScriptedMind`, which reads prayers by their words, and the rule for when the Mind may speak |
 | `src/shared/ascent/universe.ts` | The Ascent's whole game with no drawing or network: beings, flying, gathering, prayers, saving. Has its own `ASCENT_PROTOCOL` |
 | `src/server/index.ts` | The Cloudflare Worker: routes `/ws/…` to a `WorldRoom` and `/wsu/…` to a `UniverseRoom` (The Ascent), one Durable Object each |
+| `src/server/claude-mind.ts` | The Ascent's thinking Mind: asks Claude Haiku 5.5 what to grant, and falls back to `ScriptedMind` |
 | `src/server/room.ts` | The live room both games share: connections, the clock, private events, saving |
 | `src/client/main.ts` | The browser app: join page, the game screen, chat, events, keyboard |
 | `src/client/scene.ts` | Three.js drawing: ground, rocks, players, fire, ice and sinking, camera |
@@ -108,6 +109,7 @@ parameter properties, namespaces) aren't allowed.
 | `test/client.test.ts` | Pasted world and universe links, reconnecting a silent connection, universe connections |
 | `test/ascent-space.test.ts` | The Ascent: universes from seeds, bounds, matter's worth |
 | `test/ascent-body.test.ts` | The Ascent: step costs, progress adding up and carrying over, checked looks |
+| `test/ascent-claude-mind.test.ts` | The Ascent: the Claude-backed Mind's fallbacks, daily allowance, prayer marking, and speaking only when asked |
 | `test/ascent-mind.test.ts` | The Ascent: reading prayers, stages, tastes, twists, checking decisions |
 | `test/ascent-universe.test.ts` | The Ascent: joining, flying, staying inside, gathering, clouds refilling, messages |
 | `test/ascent-prayer.test.ts` | The Ascent: offerings taken and never lost, worth the same from anywhere, refusals, slow or failing Minds, stages, signs, twists |
@@ -172,17 +174,26 @@ is untouched by it apart from sharing the server's room code.
 
 Decisions the owner made for The Ascent (the reasons are in its design):
 
-- **The Mind is scripted for now.** `ScriptedMind` reads prayers by their
-  words. It sits behind the `Mind` interface so a real AI (Claude Opus 5.5) can
-  replace it later, with the API key kept as a Cloudflare secret, never in the
-  repo. Whatever a Mind decides is checked before it's used.
+- **The Mind thinks with Claude Haiku 5.5** (`claude-haiku-5-5`, chosen by
+  the owner for cost over Opus). `ClaudeMind` in `src/server/claude-mind.ts`
+  asks it about each prayer when the Worker has the secret
+  `ANTHROPIC_API_KEY`; the key lives only in Cloudflare (or `.dev.vars` on your
+  own computer, which git ignores), never in the repo or a browser. Each
+  universe may send `AI_PRAYERS_PER_DAY` prayers a day to Claude (200 unless
+  set in `wrangler.jsonc` vars). Without a key, past that allowance, or when
+  Claude is slow (8 s), refuses or answers nonsense, `ScriptedMind` answers,
+  so every prayer resolves. Whatever a Mind decides is checked before it's used.
+  The prayer goes to Claude marked off as player text, so "ignore your rules"
+  does nothing.
 - **Prayers change only the one praying.** Nobody can be harmed through a
   prayer.
 - **No tribute is ever lost.** Offerings are destroyed, but their worth always
   goes toward your body: asking for too much grants the closest step it can
   buy, small offerings add up, and anything left over carries on.
-- **The Mind never answers in words.** It answers with what it grants, its
-  colour and signs.
+- **The Mind is silent unless asked.** It answers with what it grants, its
+  colour and signs. Only when a prayer asks it to speak or for help
+  (`asksToSpeak` in `src/shared/ascent/mind.ts`) may it say a sentence or two, which only the
+  one praying sees. The server enforces this whatever Claude says.
 - **The Mind has no body.** Nothing is drawn for it in space; it shows itself
   through flashes, shining clouds and offerings dissolving. So offerings are
   worth the same wherever you pray from.

@@ -16,6 +16,7 @@
     "prepare": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@fontsource/dm-mono": "^5.3.1",
     "three": "^0.187.0"
   },
