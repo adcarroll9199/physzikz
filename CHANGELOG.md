@@ -6,6 +6,9 @@ people playing: what's different for them, and anything a developer must know.
 
 ## 2026-12-18
 
+- Everyone now sees when a friend arrives for the first time, in both the
+  island and The Ascent. Before, only people coming back (or the first one
+  in) were announced.
 - The Ascent: an Invite button in every universe shows its link (with Copy
   link) and your private code. The front page's join box now takes universe
   links as well as world links, so pasting a friend's /u/ link takes you to
