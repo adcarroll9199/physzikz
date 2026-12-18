@@ -44,6 +44,16 @@ test('beings fly where they point, as fast as their body allows', () => {
   assert.ok(Math.abs(a.x - x0 - 3) < 1e-9, 'stops');
 });
 
+test('a chosen slower speed flies slower, and no choice goes past the body\'s top speed', () => {
+  const u = make(), a = join(u, 'Ada'), x0 = a.x;
+  u.command(a, { t: 'move', d: [0.3, 0, 0], yaw: 0 });
+  u.step();
+  assert.ok(Math.abs(a.x - x0 - 0.45) < 1e-9, 'three tenths of top speed');
+  u.command(a, { t: 'move', d: [2, 0, 0], yaw: 0 });
+  u.step();
+  assert.ok(Math.abs(a.x - x0 - 0.45 - 1.5) < 1e-9, 'capped at top speed');
+});
+
 test('nonsense moves are ignored', () => {
   const u = make(), a = join(u, 'Ada');
   u.command(a, { t: 'move', d: [1, 0, 0], yaw: 0 });

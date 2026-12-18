@@ -2,7 +2,7 @@
 // through a universe of gas clouds, gather matter, and pray to the Mind. The
 // server owns one Universe per group of friends and calls step() every tick.
 
-import { generateSpace, spawnPoint, clampToSpace, closeness } from './space.ts';
+import { generateSpace, spawnPoint, clampToSpace } from './space.ts';
 import type { Cloud } from './space.ts';
 import { MATTER, ENERGY, emptyHoldings, isMatter } from './matter.ts';
 import type { Holdings, Matter } from './matter.ts';
@@ -157,11 +157,12 @@ export class Universe {
     const give = this.readGive(b, rawGive);
     if (typeof give === 'string') return this.tell(b, give);
 
-    const near = closeness(b.x, b.y, b.z), fav = favoured(this.state), sign = this.signNow();
+    // The Mind has no place in space, so an offering is worth the same from anywhere.
+    const fav = favoured(this.state), sign = this.signNow();
     let value = 0;
     for (const m of Object.keys(give) as Matter[]) {
       b.held[m] -= give[m]!;
-      value += give[m]! * ENERGY[m] * near * (m === fav ? 1.5 : 1) * (m === sign ? 2 : 1);
+      value += give[m]! * ENERGY[m] * (m === fav ? 1.5 : 1) * (m === sign ? 2 : 1);
     }
     value = Math.round(value * 100) / 100;
     const menu = DIRECTIONS.filter((d) => b.body[d] < STEPS[d].max).map((d) => ({ direction: d, level: b.body[d] + 1, cost: stepCost(d, b.body[d] + 1) }));

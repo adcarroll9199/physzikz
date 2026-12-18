@@ -4,6 +4,19 @@ What changed, newest first. Every commit that changes code or settings adds a
 line here (see "Keeping the context current" in AGENTS.md). Write for the
 people playing: what's different for them, and anything a developer must know.
 
+## 2026-12-18
+
+- The Ascent: the Mind no longer has a body floating at the centre of space.
+  It shows itself only through flashes, shining clouds and your offerings
+  rising and dissolving into the dark. Offerings are now worth the same
+  wherever you pray from.
+- The Ascent: after praying or chatting you can look around again straight
+  away, without clicking (if you close the prayer with Escape, a hint asks
+  for one click). Tab now opens the prayer box too, as well as P.
+- The Ascent: the mouse wheel sets how fast you fly, from a tenth of your
+  body's top speed up to all of it. The corner shows your speed out of your
+  top speed. The server still caps everyone at their body's top speed.
+
 ## 2026-12-17
 
 - The Ascent, a new game being built (not playable yet): matter and seeded

@@ -90,8 +90,8 @@ parameter properties, namespaces) aren't allowed.
 | `src/client/net.ts` | The WebSocket connection, reconnecting, and reloading when outdated. Takes a path and version, so universes use it too |
 | `src/client/room.ts` | Finds the world code in a pasted link, and the universe code in a /u/ link |
 | `src/client/ascent/app.ts` | The Ascent in the browser: join page and the game screen |
-| `src/client/ascent/scene.ts` | The Ascent's drawing: gas clouds, stars, the Mind, and creatures built from bodies and looks |
-| `src/client/ascent/controls.ts` | The Ascent's first-person flying: mouse look, W A S D, Space and Shift, predicted movement |
+| `src/client/ascent/scene.ts` | The Ascent's drawing: gas clouds, stars, flashes and offerings dissolving (the Mind has no body), and creatures built from bodies and looks |
+| `src/client/ascent/controls.ts` | The Ascent's first-person flying: mouse look (taken back automatically after typing), W A S D, Space and Shift, mouse-wheel speed, predicted movement |
 | `src/client/ascent/prayer.ts` | The Ascent's prayer box: what you ask, what you offer, and what it's worth |
 | `src/client/dom.ts` | `h()`, which makes page elements. Text always goes in as text, never HTML |
 | `src/client/style.css` | All styling |
@@ -110,7 +110,7 @@ parameter properties, namespaces) aren't allowed.
 | `test/ascent-body.test.ts` | The Ascent: step costs, progress adding up and carrying over, checked looks |
 | `test/ascent-mind.test.ts` | The Ascent: reading prayers, stages, tastes, twists, checking decisions |
 | `test/ascent-universe.test.ts` | The Ascent: joining, flying, staying inside, gathering, clouds refilling, messages |
-| `test/ascent-prayer.test.ts` | The Ascent: offerings taken and never lost, closeness, refusals, slow or failing Minds, stages, signs, twists |
+| `test/ascent-prayer.test.ts` | The Ascent: offerings taken and never lost, worth the same from anywhere, refusals, slow or failing Minds, stages, signs, twists |
 | `test/ascent-save.test.ts` | The Ascent: saving and loading (prayers on their way included), tampered saves, hostile messages |
 | `test/ascent-playthrough.test.ts` | The Ascent: simulated groups of 1 to 4 gather, pray, grow and wake the Mind |
 | `test/seeds.ts` | Checks that islands are playable. Used by the four files below |
@@ -183,6 +183,13 @@ Decisions the owner made for The Ascent (the reasons are in its design):
   buy, small offerings add up, and anything left over carries on.
 - **The Mind never answers in words.** It answers with what it grants, its
   colour and signs.
+- **The Mind has no body.** Nothing is drawn for it in space; it shows itself
+  through flashes, shining clouds and offerings dissolving. So offerings are
+  worth the same wherever you pray from.
+- **Speed is chosen with the mouse wheel**, from a tenth of your body's top
+  speed up to all of it. The browser sends a shorter direction to go slower;
+  the server never lets a direction be longer than one, so nobody can fly
+  faster than their body allows.
 
 ## Decisions already made
 

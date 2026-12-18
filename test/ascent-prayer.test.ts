@@ -49,12 +49,12 @@ test('a grant is announced to everyone, without words', () => {
   assert.deepEqual(granted.map((g) => [g.id, g.direction, g.level]), [[a.id, 'cells', 1], [a.id, 'cells', 2]]);
 });
 
-test('offerings from far away are worth half', () => {
+test('offerings are worth the same from anywhere, since the Mind has no place in space', () => {
   const u = make(), a = join(u, 'Ada');
-  at(a, 0, 0, 100); a.held.hydrogen = 10;
+  at(a, 0, 0, 110); a.held.hydrogen = 10;
   pray(u, a, 'make me multicellular', { hydrogen: 10 });
   run(u, TRAVEL_TICKS);
-  assert.equal(a.progress.cells, 5);
+  assert.equal(a.progress.cells, 10);
 });
 
 test('bad offerings are refused and nothing is taken', () => {

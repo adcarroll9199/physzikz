@@ -53,11 +53,3 @@ export function clampToSpace(x: number, y: number, z: number): [number, number, 
   const k = RADIUS / d;
   return [x * k, y * k, z * k];
 }
-
-/** How much of an offering reaches the Mind from here: all of it close by, half from far away. */
-export function closeness(x: number, y: number, z: number): number {
-  const d = Math.hypot(x, y, z);
-  if (d <= 10) return 1;
-  if (d >= 100) return 0.5;
-  return 1 - 0.5 * (d - 10) / 90;
-}

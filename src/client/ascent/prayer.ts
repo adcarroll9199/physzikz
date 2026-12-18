@@ -13,7 +13,6 @@ export class PrayerBox {
   private root: HTMLElement;
   private send: (m: object) => void;
   private held: Holdings = emptyHoldings();
-  private closeness = 1;
   private panel: HTMLElement;
   private text: HTMLTextAreaElement;
   private rows: HTMLElement;
@@ -39,7 +38,6 @@ export class PrayerBox {
   }
 
   setHeld(held: Holdings) { this.held = { ...held }; if (this.isOpen) this.drawRows(); }
-  setCloseness(c: number) { this.closeness = c; if (this.isOpen) this.update(); }
   /** Shows why the Mind's servant refused the prayer (not the Mind speaking). */
   tell(text: string) { this.status.textContent = text; }
 
@@ -92,9 +90,9 @@ export class PrayerBox {
       box.setAttribute('aria-invalid', String(!Number.isInteger(n) || n < 0 || n > this.held[m]));
     }
     if (!give) { this.worth.textContent = 'Choose whole amounts you hold.'; this.offerButton.disabled = true; return; }
-    const value = Math.round(valueOf({ ...emptyHoldings(), ...give }) * this.closeness);
+    const value = Math.round(valueOf({ ...emptyHoldings(), ...give }));
     this.offerButton.disabled = value === 0;
-    this.worth.textContent = `Worth about ${value} to the Mind` + (this.closeness < 1 ? ' (closer to the Mind is worth more)' : '');
+    this.worth.textContent = `Worth about ${value} to the Mind`;
   }
 
   private offer() {

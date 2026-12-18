@@ -1,6 +1,7 @@
-// Draws The Ascent: a dark universe of glowing gas clouds, the Mind at its
-// centre, and other beings built from their bodies and looks. The camera is
-// your own eyes; you never see yourself.
+// Draws The Ascent: a dark universe of glowing gas clouds and other beings
+// built from their bodies and looks. The Mind has no body: it shows itself only
+// through flashes across the sky, clouds that shine, and offerings dissolving.
+// The camera is your own eyes; you never see yourself.
 
 import * as THREE from 'three';
 import { generateSpace } from '../../shared/ascent/space.ts';
@@ -8,7 +9,7 @@ import type { Cloud } from '../../shared/ascent/space.ts';
 import { MATTER, MATTER_COLOR } from '../../shared/ascent/matter.ts';
 import type { Matter } from '../../shared/ascent/matter.ts';
 import { stats } from '../../shared/ascent/body.ts';
-import type { APos, BeingView, MindView } from '../../shared/ascent/universe.ts';
+import type { APos, BeingView } from '../../shared/ascent/universe.ts';
 import { TICK_MS } from '../../shared/world.ts';
 import { seeded } from '../../shared/map.ts';
 
@@ -50,10 +51,6 @@ export class SpaceScene {
   private dot = dotTexture();
   private clouds = new Map<number, CloudDraw>();
   private beings = new Map<number, BeingDraw>();
-  private mind: THREE.Group;
-  private mindCore: THREE.Mesh;
-  private mindGlow: THREE.Sprite;
-  private mindState: MindView = { stage: 1, total: 0, favour: null, mood: 0 };
   private streams: { points: THREE.Points; from: THREE.Vector3; t0: number }[] = [];
   private flash = 0;
   private flashColor = new THREE.Color('#ffffff');
@@ -71,13 +68,6 @@ export class SpaceScene {
 
     this.addStars(seed);
     for (const cloud of generateSpace(seed).clouds) this.addCloud(cloud, seed);
-
-    this.mind = new THREE.Group();
-    this.mindCore = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 3), new THREE.MeshBasicMaterial({ color: '#cfe8ff' }));
-    this.mindGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dot, color: '#7fb7ff', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
-    const light = new THREE.PointLight('#bcd6ff', 40, 0, 1.2);
-    this.mind.add(this.mindCore, this.mindGlow, light);
-    this.scene.add(this.mind);
 
     const fit = () => {
       this.renderer.setSize(innerWidth, innerHeight);
@@ -124,8 +114,6 @@ export class SpaceScene {
     for (const [id, now] of rows) { const c = this.clouds.get(id); if (c) c.now = now; }
   }
 
-  setMind(m: MindView) { this.mindState = m; }
-
   setBeings(views: BeingView[], me: number) {
     for (const v of views) {
       const key = JSON.stringify([v.body, v.looks, v.name]);
@@ -153,7 +141,7 @@ export class SpaceScene {
   /** Clouds of the matter the Mind wants shine for a while. */
   flare(matter: Matter) { for (const c of this.clouds.values()) if (c.cloud.start[matter] > 0) c.flare = 1; }
 
-  /** An offering streaming from a being (or from here, for yourself) to the Mind. */
+  /** An offering leaving a being (or you): it rises, spreads and dissolves into the dark. */
   stream(from: THREE.Vector3) {
     const n = 40, g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
@@ -185,21 +173,16 @@ export class SpaceScene {
       c.mat.opacity = 0.12 + 0.6 * (c.now / c.full) + 0.6 * c.flare * (0.5 + 0.5 * Math.sin(now / 120));
     }
 
-    const m = this.mindState, size = 1.5 + m.stage * 1.2;
-    const beat = 1 + 0.08 * Math.sin(now / (500 - 300 * Math.max(0, m.mood)));
-    this.mindCore.scale.setScalar(size * beat);
-    this.mindGlow.scale.setScalar(size * 9 * beat);
-    const tint = m.favour ? MATTER_COLOR[m.favour] : '#7fb7ff';
-    (this.mindGlow.material as THREE.SpriteMaterial).color.set(tint);
-    this.mindCore.rotation.y += dt / 4000;
-
     for (const s of [...this.streams]) {
       const t = (now - s.t0) / 1400, pos = s.points.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pos.count; i++) {
-        const k = Math.min(1, Math.max(0, t * 1.4 - i / pos.count * 0.4));
-        pos.setXYZ(i, s.from.x * (1 - k) + Math.sin(i * 3.1 + t * 6) * 0.4 * (1 - k), s.from.y * (1 - k) + Math.cos(i * 1.7) * 0.4 * (1 - k), s.from.z * (1 - k));
+        // Each mote drifts out along its own direction and upward, spreading as it goes.
+        const k = Math.min(1, Math.max(0, t * 1.2 - i / pos.count * 0.3)), a = i * 2.39996, y = 1 - (i / (pos.count - 1)) * 2;
+        const r = Math.sqrt(1 - y * y) * k * 3;
+        pos.setXYZ(i, s.from.x + Math.cos(a + t * 2) * r, s.from.y + y * k * 1.5 + k * 2, s.from.z + Math.sin(a + t * 2) * r);
       }
       pos.needsUpdate = true;
+      (s.points.material as THREE.PointsMaterial).opacity = Math.max(0, 1 - t / 1.2);
       if (t > 1.2) { this.scene.remove(s.points); this.streams.splice(this.streams.indexOf(s), 1); }
     }
 

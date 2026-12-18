@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateSpace, spawnPoint, clampToSpace, closeness, RADIUS, CLOUD_COUNT } from '../src/shared/ascent/space.ts';
+import { generateSpace, spawnPoint, clampToSpace, RADIUS, CLOUD_COUNT } from '../src/shared/ascent/space.ts';
 import { MATTER, valueOf } from '../src/shared/ascent/matter.ts';
 
 const len = (x: number, y: number, z: number) => Math.hypot(x, y, z);
@@ -42,14 +42,6 @@ test('nobody leaves the universe', () => {
   assert.equal(RADIUS, 120);
   assert.deepEqual(clampToSpace(500, 0, 0), [120, 0, 0]);
   assert.deepEqual(clampToSpace(1, 2, 3), [1, 2, 3]);
-});
-
-test('offerings are worth more close to the Mind', () => {
-  assert.equal(closeness(0, 0, 0), 1);
-  assert.equal(closeness(10, 0, 0), 1);
-  assert.equal(closeness(55, 0, 0), 0.75);
-  assert.equal(closeness(100, 0, 0), 0.5);
-  assert.equal(closeness(0, 119, 0), 0.5);
 });
 
 test('matter is worth its energy', () => {

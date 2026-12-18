@@ -8,7 +8,6 @@ import type { GameEvent } from '../../shared/world.ts';
 import { MATTER, emptyHoldings } from '../../shared/ascent/matter.ts';
 import type { Holdings, Matter } from '../../shared/ascent/matter.ts';
 import { STAGES } from '../../shared/ascent/mind.ts';
-import { closeness } from '../../shared/ascent/space.ts';
 import { PrayerBox } from './prayer.ts';
 import { newBody, stats } from '../../shared/ascent/body.ts';
 import { SpaceScene } from './scene.ts';
@@ -47,12 +46,13 @@ let scene: SpaceScene | null = null;
 function play(room: string, who: { name: string; code?: string }) {
   const game = document.getElementById('game')!;
   const status = h('p', { class: 'status', role: 'status', hidden: true });
-  const hint = h('p', { class: 'hint' }, 'Click to look around. W A S D to move, Space to rise, Shift to sink. P to pray, Enter to talk.');
+  const hint = h('p', { class: 'hint' }, 'Click to look around. W A S D to move, Space to rise, Shift to sink, mouse wheel for speed. Tab or P to pray, Enter to talk.');
+  const lookHint = h('p', { class: 'look-hint', hidden: true }, 'Click to look around');
   const holding = h('p', {}), mindLine = h('p', {}), bodyLine = h('p', { class: 'dim' });
   const log = h('ul', { class: 'log', 'aria-live': 'polite' });
   const chatBox = h('input', { maxlength: 120, placeholder: 'Press Enter to talk', 'aria-label': 'Say something' });
   const prayButton = h('button', { class: 'primary pray-button', type: 'button' }, 'Pray');
-  const hud = h('div', { class: 'ascent-hud' }, status, hint,
+  const hud = h('div', { class: 'ascent-hud' }, status, hint, lookHint,
     h('div', { class: 'panel stats' }, holding, mindLine, bodyLine),
     h('form', { class: 'chat', onsubmit: (e: Event) => {
       e.preventDefault();
@@ -76,14 +76,22 @@ function play(room: string, who: { name: string; code?: string }) {
     log.append(h('li', { class: cls }, text));
     while (log.children.length > 6) log.firstChild!.remove();
   };
-  const typing = (on: boolean) => { if (!flight) return; if (on) flight.pause(); else flight.enabled = true; };
+  // Typing lets go of the mouse; finishing takes it straight back, so you can look around without clicking.
+  const typing = (on: boolean) => {
+    if (!flight) return;
+    if (on) { flight.pause(); return; }
+    // If the browser won't hand the mouse back (closing with Escape doesn't count), say a click will.
+    lookHint.hidden = document.pointerLockElement === scene?.canvas;
+    flight.resume();
+  };
   prayer.onToggle = typing;
   prayButton.addEventListener('click', () => prayer.open());
   chatBox.addEventListener('focus', () => typing(true));
   chatBox.addEventListener('blur', () => typing(false));
   addEventListener('keydown', (e) => {
     if (prayer.isOpen || document.activeElement === chatBox || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code === 'KeyP') { e.preventDefault(); prayer.open(); }
+    // Tab would otherwise move the page's focus around and leave the mouse stuck.
+    if (e.code === 'KeyP' || e.key === 'Tab') { e.preventDefault(); prayer.open(); }
     if (e.key === 'Enter') { e.preventDefault(); chatBox.focus(); }
   });
 
@@ -93,7 +101,8 @@ function play(room: string, who: { name: string; code?: string }) {
     const s = stats(me_.body), total = MATTER.reduce((a, m) => a + held[m], 0);
     holding.textContent = `Holding ${total} of ${s.hold}` + (total ? `: ${MATTER.filter((m) => held[m]).map((m) => `${held[m]} ${m}`).join(', ')}` : '');
     if (mind) mindLine.textContent = `The Mind is ${STAGES[mind.stage - 1].toLowerCase()}`;
-    bodyLine.textContent = `${s.cells === 1 ? 'One cell' : `${s.cells} cells`} · speed ${s.speed.toFixed(2)} · reach ${s.pullReach}`;
+    const pace = flight?.throttle ?? 1;
+    bodyLine.textContent = `${s.cells === 1 ? 'One cell' : `${s.cells} cells`} · speed ${(s.speed * pace).toFixed(2)} of ${s.speed.toFixed(2)} · reach ${s.pullReach}`;
     prayer.setHeld(held);
   };
 
@@ -104,7 +113,6 @@ function play(room: string, who: { name: string; code?: string }) {
     server = [own[1], own[2], own[3]];
     // Far off means something happened we didn't predict: jump to where the server says.
     if (!mine || Math.hypot(mine[0] - server[0], mine[1] - server[1], mine[2] - server[2]) > 3) mine = [...server];
-    prayer.setCloseness(closeness(...server));
   };
 
   const onEvent = (e: GameEvent) => {
@@ -128,8 +136,13 @@ function play(room: string, who: { name: string; code?: string }) {
       me = m.you; beings = m.beings; held = m.held; mind = m.mind; mine = null;
       game.hidden = false;
       scene ??= new SpaceScene(game, m.seed);
-      flight ??= new Flight(scene.canvas, send);
-      scene.setClouds(m.clouds); scene.setMind(m.mind); scene.setBeings(beings, me);
+      if (!flight) {
+        flight = new Flight(scene.canvas, send);
+        flight.onThrottle = drawHud;
+        flight.onLook = (looking) => { lookHint.hidden = looking || !flight!.enabled; };
+        lookHint.hidden = false;
+      }
+      scene.setClouds(m.clouds); scene.setBeings(beings, me);
       scene.senseRange = stats(myView()!.body).sense;
       onPositions(m.p);
       drawHud();
@@ -145,7 +158,7 @@ function play(room: string, who: { name: string; code?: string }) {
     update(d) {
       if (!scene) return;
       if (d.c) scene.setClouds(d.c);
-      if (d.mind) { mind = d.mind; scene.setMind(d.mind); }
+      if (d.mind) mind = d.mind;
       if (d.b) {
         beings = d.b; scene.setBeings(beings, me);
         const v = myView();
